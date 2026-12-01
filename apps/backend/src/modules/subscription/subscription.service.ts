@@ -1,4 +1,5 @@
 import { getAdminClient } from '../../db/admin-client';
+import { env } from '../../config/env';
 import { createRazorpayOrder } from '../../lib/razorpay';
 import { NotificationService } from '../notification/notification.service';
 import { WATI_TEMPLATES } from '../../config/wati-templates';
@@ -25,7 +26,7 @@ export class SubscriptionService {
       orderId: order.id,
       amount: order.amount,
       currency: order.currency,
-      keyId: process.env.RAZORPAY_KEY_ID,
+      keyId: env.RAZORPAY_KEY_ID,
     };
   }
 
