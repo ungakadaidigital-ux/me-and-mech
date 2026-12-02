@@ -1,4 +1,3 @@
-cat << 'EOF' > scripts/run-seed.sh
 #!/usr/bin/env bash
 set -a && [ -f apps/backend/.env.test ] && . apps/backend/.env.test && set +a
 export SUPABASE_URL="${SUPABASE_URL:-https://example.supabase.co}"
@@ -21,5 +20,3 @@ export QSTASH_NEXT_SIGNING_KEY="${QSTASH_NEXT_SIGNING_KEY:-dummy-qstash-next-123
 export FIREBASE_SERVICE_ACCOUNT_JSON="${FIREBASE_SERVICE_ACCOUNT_JSON:-{\"type\":\"service_account\"}}"
 export ENCRYPTION_KEY="${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}"
 npm --prefix apps/backend run seed
-EOF
-chmod +x scripts/run-seed.sh
