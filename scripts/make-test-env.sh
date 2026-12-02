@@ -5,8 +5,14 @@
 set -eu
 cd "$(dirname "$0")/.."
 EX=apps/backend/.env.example
+SCHEMA=apps/backend/src/config/env.ts
 OUT=apps/backend/.env.test
 [ -f "$EX" ] || { echo "ABORT: $EX not found"; exit 1; }
+
+# key list = keys in .env.example UNION keys declared in env.ts (example file can drift behind code)
+KEYS=$( { grep -E '^[A-Z][A-Z0-9_]*=' "$EX" | cut -d= -f1
+          [ -f "$SCHEMA" ] && grep -oE '^[[:space:]]*[A-Z][A-Z0-9_]+:' "$SCHEMA" | tr -d ' \t:'
+        } | sort -u )
 
 # safety: make sure test env + reports can never be committed
 if ! git check-ignore -q "$OUT"; then
@@ -23,9 +29,7 @@ firebase_json(){
 
 : > "$OUT"
 N=0
-while IFS= read -r line; do
-  case "$line" in ''|\#*) continue;; esac
-  key="${line%%=*}"
+for key in $KEYS; do
   case "$key" in
     NODE_ENV) val="test" ;;
     PORT) val="3000" ;;
@@ -34,15 +38,16 @@ while IFS= read -r line; do
     *SENTRY_DSN*) val="https://abc123@o0.ingest.sentry.io/0" ;;
     SUPABASE_URL) val="https://testproject.supabase.co" ;;
     UPSTASH_REDIS_URL) val="https://example.upstash.io" ;;
-    WATI_BASE_URL) val="https://live-server.wati.io" ;;
+    WATI_BASE_URL|WATI_API_ENDPOINT|*_ENDPOINT) val="https://live-server.wati.io" ;;
     RAZORPAY_KEY_ID) val="rzp_test_$(rand 7)" ;;
+    *_ENDPOINT) val="https://example.com" ;;
     OPENAI_API_KEY) val="sk-test-$(rand 20)" ;;
     *_URL) val="https://example.com" ;;
     *) k=$(echo "$key" | tr '[:upper:]' '[:lower:]'); val="test_${k}_$(rand 12)" ;;
   esac
   printf "%s='%s'\n" "$key" "$val" >> "$OUT"
   N=$((N+1))
-done < "$EX"
+done
 
 echo "OK: generated $N dummy keys -> $OUT (gitignored)"
 echo "Next: bash scripts/verify-static.sh | tee apps/backend/verify-report.txt"
