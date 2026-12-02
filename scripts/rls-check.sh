@@ -15,10 +15,7 @@ echo "=== Me & Mech RLS check $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST') ==="
 N=$(psql "$TEST_DATABASE_URL" -Atc "select count(*) from workshops" 2>/dev/null || echo ERR)
 echo "INFO | workshops in DB: $N"
 if [ "$N" = "ERR" ]; then echo "ABORT: cannot read workshops table - apply migrations first (verify-static.sh)"; exit 1; fi
-if [ "$N" -lt 2 ]; then
-  echo "NOT VERIFIED | need 2+ workshops with data. Find seed command: grep -n seed apps/backend/package.json"
-  exit 0
-fi
+[ "$N" -lt 2 ] && echo "INFO | <2 workshops: only the structural check will run; behavioural check = NOT VERIFIED"
 
 # non-bypass test role (superusers and table owners bypass RLS, so never test as them)
 q -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_tester') THEN CREATE ROLE rls_tester NOLOGIN NOSUPERUSER NOBYPASSRLS; END IF; END \$\$;" >/dev/null
@@ -44,6 +41,10 @@ BEGIN
   -- 2. behavioural: as non-bypass role, workshop X must never see workshop Y rows
   SELECT id INTO a FROM workshops ORDER BY id LIMIT 1;
   SELECT id INTO b FROM workshops ORDER BY id OFFSET 1 LIMIT 1;
+  IF b IS NULL THEN
+    RAISE NOTICE 'NOT VERIFIED | behavioural isolation needs 2+ workshops with data (seed first)';
+    RETURN;
+  END IF;
 
   FOR t IN
     SELECT table_name::text AS tbl, 'workshop_id'::text AS kc
