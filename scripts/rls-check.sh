@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PKG-010 RLS isolation check. LOCAL TEST DB ONLY.
-# Part A (structural + policy expressions) is read-only and needs no seed.
-# Part B (behavioural isolation) needs 2+ workshops; it creates role rls_tester + SELECT grants.
+# Policies resolve the workshop via auth_workshop_id() = users row of auth.uid()/JWT 'sub',
+# so the behavioural test impersonates a seeded USER (JWT claims) under role 'authenticated'.
+# Part A (structural, read-only) needs no seed. Part B needs: bash scripts/rls-seed.sh
 # Usage: bash scripts/rls-check.sh | grep -v '^PASS' | tee apps/backend/rls-report.txt
 set -u
 cd "$(dirname "$0")/.."
@@ -27,17 +28,18 @@ one(){ ready; local out
   echo "$out" | grep -qiE "terminated|recovery mode|server closed" && \
     echo "     > Postgres CRASHED on this statement. See: docker logs me-and-mech-db-1 --tail 20"
   return 1; }
+val(){ psql "$TEST_DATABASE_URL" -X -Atc "$1" 2>/dev/null; }
 
 echo "=== Me & Mech RLS check $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST') ==="
 ready
-N=$(psql "$TEST_DATABASE_URL" -Atc "select count(*) from workshops" 2>/dev/null || echo ERR)
+N=$(val "select count(*) from workshops"); N=${N:-ERR}
 echo "INFO | workshops in DB: $N"
 [ "$N" = "ERR" ] && { echo "ABORT: cannot read workshops - apply migrations first (verify-static.sh)"; exit 1; }
 
 echo "--- A. structural (read-only) ---"
 psql "$TEST_DATABASE_URL" -X -q 2>&1 <<'SQL' | clean
 DO $$
-DECLARE t record; fails int := 0; n int := 0;
+DECLARE t record; fails int := 0; deny int := 0; n int := 0;
 BEGIN
   FOR t IN
     SELECT c.relname AS tbl, c.relrowsecurity AS rls, c.relforcerowsecurity AS frc,
@@ -46,38 +48,66 @@ BEGIN
     WHERE n.nspname='public' AND c.relkind='r' ORDER BY 1
   LOOP
     n := n + 1;
-    IF t.rls AND t.pol > 0 THEN RAISE NOTICE 'PASS | % : RLS on, % polic(ies), force=%', t.tbl, t.pol, t.frc;
-    ELSE RAISE NOTICE 'FAIL | % : RLS=% policies=% (review: intentional?)', t.tbl, t.rls, t.pol; fails := fails + 1; END IF;
+    IF NOT t.rls THEN RAISE NOTICE 'FAIL | % : RLS is OFF', t.tbl; fails := fails + 1;
+    ELSIF t.pol = 0 THEN RAISE NOTICE 'INFO | % : RLS on, 0 policies = deny-all (service-role only). Confirm intentional', t.tbl; deny := deny + 1;
+    ELSE RAISE NOTICE 'PASS | % : RLS on, % polic(ies), force=%', t.tbl, t.pol, t.frc; END IF;
   END LOOP;
-  RAISE NOTICE 'SUMMARY | structural: tables=% fails=%', n, fails;
+  RAISE NOTICE 'SUMMARY | structural: tables=% rls_off=% deny_all=%', n, fails, deny;
 END $$;
 SQL
 
-echo "--- distinct policy expressions (send this) ---"
+echo "--- distinct policy expressions ---"
 psql "$TEST_DATABASE_URL" -X -At -c "select distinct regexp_replace(left(coalesce(qual,with_check,'-'),110),'\s+',' ','g') from pg_policies where schemaname='public';"
 
-if [ "$N" -lt 2 ]; then
-  echo "NOT VERIFIED | behavioural isolation needs 2+ workshops with data (seed first)"
+U=$(val "select count(*) from users"); U=${U:-0}
+if [ "$N" -lt 2 ] || [ "$U" -lt 2 ]; then
+  echo "NOT VERIFIED | behavioural isolation needs 2+ workshops AND 2+ users. Run: bash scripts/rls-seed.sh"
   echo "=== done ==="; exit 0
 fi
 
-echo "--- B. behavioural (as non-bypass role rls_tester) ---"
-one "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_tester') THEN CREATE ROLE rls_tester NOLOGIN NOSUPERUSER NOBYPASSRLS; END IF; END \$\$;" || exit 1
-one "GRANT rls_tester TO CURRENT_USER" || exit 1
-one "GRANT USAGE ON SCHEMA public TO rls_tester" || exit 1
-for t in $(psql "$TEST_DATABASE_URL" -Atc "select tablename from pg_tables where schemaname='public'"); do
-  one "GRANT SELECT ON TABLE public.\"$t\" TO rls_tester" || { echo "ABORT: grant step failed at table $t"; exit 1; }
-done
+echo "--- B. behavioural (JWT impersonation) ---"
+ROLE=$(val "select case when exists (select 1 from pg_roles where rolname='authenticated') then 'authenticated' else 'rls_tester' end")
+echo "INFO | test role: $ROLE"
+if [ "$ROLE" = "rls_tester" ]; then
+  one "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_tester') THEN CREATE ROLE rls_tester NOLOGIN NOSUPERUSER NOBYPASSRLS; END IF; END \$\$;" || exit 1
+fi
+# Read-only privilege audit. GRANT (DDL) crashed this Postgres image before, so never run it by default.
+NEED=""
+[ "$(val "select pg_has_role(current_user,'$ROLE','member')")" = "t" ] || NEED="$NEED role-membership"
+[ "$(val "select has_schema_privilege('$ROLE','public','USAGE')")" = "t" ] || NEED="$NEED public-schema-usage"
+AUTH_BAD=0
+if [ "$(val "select count(*) from pg_namespace where nspname='auth'")" = "1" ] && \
+   [ "$(val "select has_schema_privilege('$ROLE','auth','USAGE')")" != "t" ]; then AUTH_BAD=1; NEED="$NEED auth-schema-usage"; fi
+MISSING=$(val "select tablename from pg_tables where schemaname='public' and not has_table_privilege('$ROLE','public.'||quote_ident(tablename),'SELECT')")
+[ -n "$MISSING" ] && NEED="$NEED table-select($(echo "$MISSING" | wc -w)-tables)"
+if [ -n "$NEED" ]; then
+  echo "BLOCKED | role $ROLE lacks:$NEED"
+  echo "     > Fixing this needs GRANT (DDL), which crashed this Postgres image before."
+  echo "     > Preferred: fresh DB -> docker compose down -v && docker compose up -d db"
+  echo "       then: bash scripts/verify-static.sh (migrations) + bash scripts/rls-seed.sh + this script."
+  echo "       A fresh DB keeps Supabase's default grants, so no GRANT is needed."
+  echo "     > Or try anyway (may crash+recover the DB): ALLOW_GRANTS=1 bash scripts/rls-check.sh"
+  [ "${ALLOW_GRANTS:-0}" = "1" ] || { echo "=== stopped: behavioural check NOT VERIFIED ==="; exit 0; }
+  case "$NEED" in *role-membership*) one "GRANT $ROLE TO CURRENT_USER" || exit 1;; esac
+  case "$NEED" in *public-schema-usage*) one "GRANT USAGE ON SCHEMA public TO $ROLE" || exit 1;; esac
+  [ "$AUTH_BAD" = "1" ] && { one "GRANT USAGE ON SCHEMA auth TO $ROLE" || exit 1; }
+  for t in $MISSING; do
+    one "GRANT SELECT ON TABLE public.\"$t\" TO $ROLE" || { echo "ABORT: grant failed at table $t"; exit 1; }
+  done
+fi
 
 ready
-psql "$TEST_DATABASE_URL" -X -q 2>&1 <<'SQL' | clean
+{ echo "SET rls.testrole = '$ROLE';"; cat <<'SQL'
 DO $$
 DECLARE
-  t record; a uuid; b uuid; r text; own bigint; oth bigint; leak bigint; vis bigint;
+  t record; a uuid; b uuid; r uuid; ruid uuid; role text := current_setting('rls.testrole');
+  own bigint; oth bigint; leak bigint; vis bigint; pol int;
   fails int := 0; tested int := 0; vac int := 0;
 BEGIN
-  SELECT id INTO a FROM workshops ORDER BY id LIMIT 1;
-  SELECT id INTO b FROM workshops ORDER BY id OFFSET 1 LIMIT 1;
+  SELECT w.id INTO a FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id LIMIT 1;
+  SELECT w.id INTO b FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id OFFSET 1 LIMIT 1;
+  IF b IS NULL THEN RAISE NOTICE 'NOT VERIFIED | need 2 workshops that each have a user'; RETURN; END IF;
+
   FOR t IN
     SELECT table_name::text AS tbl, 'workshop_id'::text AS kc
     FROM information_schema.columns c
@@ -86,34 +116,44 @@ BEGIN
     UNION ALL SELECT 'workshops', 'id'
     ORDER BY 1
   LOOP
-    FOREACH r IN ARRAY ARRAY[a::text, b::text] LOOP
-      EXECUTE format('SELECT count(*) FROM %I WHERE %I = %L', t.tbl, t.kc, r) INTO own;
+    SELECT count(*) INTO pol FROM pg_policies WHERE schemaname='public' AND tablename=t.tbl;
+    FOREACH r IN ARRAY ARRAY[a, b] LOOP
+      SELECT id INTO ruid FROM users WHERE workshop_id = r LIMIT 1;
+      EXECUTE format('SELECT count(*) FROM %I WHERE %I = %L', t.tbl, t.kc, r) INTO own;   -- as owner: true counts
       EXECUTE format('SELECT count(*) FROM %I WHERE %I <> %L', t.tbl, t.kc, r) INTO oth;
       BEGIN
-        PERFORM set_config('app.workshop_id', r, true);
-        SET LOCAL ROLE rls_tester;
+        PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+        PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+        EXECUTE format('SET LOCAL ROLE %I', role);
         EXECUTE format('SELECT count(*) FROM %I WHERE %I <> %L', t.tbl, t.kc, r) INTO leak;
         EXECUTE format('SELECT count(*) FROM %I', t.tbl) INTO vis;
         RESET ROLE;
       EXCEPTION WHEN OTHERS THEN
-        RESET ROLE; RAISE NOTICE 'FAIL | % : query error as tester: %', t.tbl, SQLERRM; fails := fails + 1; CONTINUE;
+        RESET ROLE; RAISE NOTICE 'FAIL | % : query error as % : %', t.tbl, role, SQLERRM; fails := fails + 1; CONTINUE;
       END;
       tested := tested + 1;
-      IF own = 0 AND oth = 0 THEN vac := vac + 1; RAISE NOTICE 'VACUOUS | % : table empty, nothing proven', t.tbl;
-      ELSIF leak > 0 THEN RAISE NOTICE 'FAIL | % : LEAK - tester(ws=%) saw % foreign rows', t.tbl, left(r,8), leak; fails := fails + 1;
-      ELSIF vis <> own THEN RAISE NOTICE 'FAIL | % : visible % but own rows % (ws=%) - policy mismatch (JWT claim vs app.workshop_id?)', t.tbl, vis, own, left(r,8); fails := fails + 1;
-      ELSE RAISE NOTICE 'PASS | % : isolated (ws=% sees % own rows, 0 foreign)', t.tbl, left(r,8), own; END IF;
+      IF pol = 0 THEN
+        IF vis = 0 THEN RAISE NOTICE 'PASS | % : deny-all confirmed (0 visible)', t.tbl;
+        ELSE RAISE NOTICE 'FAIL | % : no policies but % rows visible', t.tbl, vis; fails := fails + 1; END IF;
+      ELSIF own = 0 AND oth = 0 THEN vac := vac + 1; RAISE NOTICE 'VACUOUS | % : table empty, nothing proven', t.tbl;
+      ELSIF leak > 0 THEN RAISE NOTICE 'FAIL | % : LEAK - user of ws % saw % foreign rows', t.tbl, left(r::text,8), leak; fails := fails + 1;
+      ELSIF vis <> own THEN RAISE NOTICE 'FAIL | % : visible % but own rows % (ws %) - policy/over-blocking', t.tbl, vis, own, left(r::text,8); fails := fails + 1;
+      ELSE RAISE NOTICE 'PASS | % : isolated (ws % sees % own, 0 foreign)', t.tbl, left(r::text,8), own; END IF;
     END LOOP;
+
+    -- no identity at all -> must see nothing (an error also counts as closed)
     BEGIN
-      PERFORM set_config('app.workshop_id', '', true);
-      SET LOCAL ROLE rls_tester;
+      PERFORM set_config('request.jwt.claims', '', true);
+      PERFORM set_config('request.jwt.claim.sub', '', true);
+      EXECUTE format('SET LOCAL ROLE %I', role);
       BEGIN EXECUTE format('SELECT count(*) FROM %I', t.tbl) INTO vis; EXCEPTION WHEN OTHERS THEN vis := 0; END;
       RESET ROLE;
-      IF vis > 0 THEN RAISE NOTICE 'FAIL | % : % rows visible with NO workshop context', t.tbl, vis; fails := fails + 1; END IF;
+      IF vis > 0 THEN RAISE NOTICE 'FAIL | % : % rows visible with NO identity', t.tbl, vis; fails := fails + 1; END IF;
     EXCEPTION WHEN OTHERS THEN RESET ROLE;
     END;
   END LOOP;
   RAISE NOTICE 'SUMMARY | behavioural: checks=% fails=% vacuous=%', tested, fails, vac;
 END $$;
 SQL
+} | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
 echo "=== done. FAIL or VACUOUS = RLS NOT VERIFIED for that table ==="
