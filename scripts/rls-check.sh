@@ -129,7 +129,13 @@ BEGIN
         EXECUTE format('SELECT count(*) FROM %I', t.tbl) INTO vis;
         RESET ROLE;
       EXCEPTION WHEN OTHERS THEN
-        RESET ROLE; RAISE NOTICE 'FAIL | % : query error as % : %', t.tbl, role, SQLERRM; fails := fails + 1; CONTINUE;
+        RESET ROLE;
+        IF SQLSTATE = '42501' AND pol = 0 THEN
+          tested := tested + 1;
+          RAISE NOTICE 'PASS | % : deny-all, access refused at privilege level (stricter than RLS)', t.tbl;
+          CONTINUE;
+        END IF;
+        RAISE NOTICE 'FAIL | % : query error as % : %', t.tbl, role, SQLERRM; fails := fails + 1; CONTINUE;
       END;
       tested := tested + 1;
       IF pol = 0 THEN
@@ -156,4 +162,74 @@ BEGIN
 END $$;
 SQL
 } | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
+echo "--- C. cross-tenant WRITE attempts (user of ws A acting on ws B; rolled back) ---"
+{ echo "BEGIN;"; echo "SET LOCAL rls.testrole = '$ROLE';"; cat <<'SQL'
+DO $$
+DECLARE
+  tbl text; a uuid; b uuid; ruid uuid; role text := current_setting('rls.testrole');
+  n bigint; j jsonb; fails int := 0; passed int := 0; incon int := 0;
+BEGIN
+  SELECT w.id INTO a FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id LIMIT 1;
+  SELECT w.id INTO b FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id OFFSET 1 LIMIT 1;
+  IF b IS NULL THEN RAISE NOTICE 'NOT VERIFIED | need 2 workshops with users'; RETURN; END IF;
+  SELECT id INTO ruid FROM users WHERE workshop_id = a LIMIT 1;
+
+  FOREACH tbl IN ARRAY ARRAY['customers','vehicles','job_cards','invoices'] LOOP
+    IF NOT (has_table_privilege(role, 'public.'||tbl, 'INSERT') AND has_table_privilege(role, 'public.'||tbl, 'UPDATE')
+            AND has_table_privilege(role, 'public.'||tbl, 'DELETE')) THEN
+      RAISE NOTICE 'NOT VERIFIED | % : role % lacks write privilege here', tbl, role; CONTINUE;
+    END IF;
+    EXECUTE format('SELECT to_jsonb(t) FROM %I t WHERE workshop_id = %L LIMIT 1', tbl, a) INTO j;
+    j := j || jsonb_build_object('workshop_id', b, 'id', gen_random_uuid());
+
+    -- UPDATE ws B rows as user A -> must touch 0 rows (or be refused)
+    BEGIN
+      PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+      PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+      EXECUTE format('SET LOCAL ROLE %I', role);
+      EXECUTE format('UPDATE %I SET workshop_id = workshop_id WHERE workshop_id = %L', tbl, b);
+      GET DIAGNOSTICS n = ROW_COUNT;
+      RESET ROLE;
+      IF n = 0 THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE touched 0 rows', tbl;
+      ELSE fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant UPDATE changed % rows (WRITE LEAK)', tbl, n; END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RESET ROLE;
+      IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE refused', tbl;
+      ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % UPDATE: % (%)', tbl, SQLERRM, SQLSTATE; END IF;
+    END;
+
+    -- DELETE ws B rows as user A
+    BEGIN
+      PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+      PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+      EXECUTE format('SET LOCAL ROLE %I', role);
+      EXECUTE format('DELETE FROM %I WHERE workshop_id = %L', tbl, b);
+      GET DIAGNOSTICS n = ROW_COUNT;
+      RESET ROLE;
+      IF n = 0 THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant DELETE touched 0 rows', tbl;
+      ELSE fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant DELETE removed % rows (WRITE LEAK)', tbl, n; END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RESET ROLE;
+      IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant DELETE refused', tbl;
+      ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % DELETE: % (%)', tbl, SQLERRM, SQLSTATE; END IF;
+    END;
+
+    -- INSERT a row claiming ws B as user A -> RLS WITH CHECK must refuse
+    BEGIN
+      PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+      PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+      EXECUTE format('SET LOCAL ROLE %I', role);
+      EXECUTE format('INSERT INTO %1$I SELECT * FROM jsonb_populate_record(NULL::%1$I, $1)', tbl) USING j;
+      RESET ROLE;
+      fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant INSERT SUCCEEDED (WRITE LEAK)', tbl;
+    EXCEPTION WHEN OTHERS THEN
+      RESET ROLE;
+      IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant INSERT refused by RLS', tbl;
+      ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % INSERT: % (%)', tbl, SQLERRM, SQLSTATE; END IF;
+    END;
+  END LOOP;
+  RAISE NOTICE 'SUMMARY | writes: pass=% fail=% inconclusive=%', passed, fails, incon;
+END $$;
+SQL
+echo "ROLLBACK;"; } | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
 echo "=== done. FAIL or VACUOUS = RLS NOT VERIFIED for that table ==="
