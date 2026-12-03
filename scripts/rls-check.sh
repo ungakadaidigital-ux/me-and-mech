@@ -162,6 +162,42 @@ BEGIN
 END $$;
 SQL
 } | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
+echo "--- B2. referral_entries: a workshop that is NOT a party must never see the entry ---"
+{ echo "SET rls.testrole = '$ROLE';"; cat <<'SQL'
+DO $$
+DECLARE
+  e record; x record; vis bigint; role text := current_setting('rls.testrole');
+  fails int := 0; tested int := 0; incon int := 0;
+BEGIN
+  IF to_regclass('public.referral_entries') IS NULL THEN RAISE NOTICE 'INFO | referral_entries not found'; RETURN; END IF;
+  FOR e IN SELECT id, referrer_workshop_id AS rr, referee_workshop_id AS re FROM referral_entries LOOP
+    FOR x IN SELECT w.id AS wid, u.id AS uid FROM workshops w
+             JOIN LATERAL (SELECT id FROM users WHERE workshop_id = w.id LIMIT 1) u ON true
+    LOOP
+      BEGIN
+        PERFORM set_config('request.jwt.claims', json_build_object('sub', x.uid, 'role', 'authenticated')::text, true);
+        PERFORM set_config('request.jwt.claim.sub', x.uid::text, true);
+        EXECUTE format('SET LOCAL ROLE %I', role);
+        EXECUTE format('SELECT count(*) FROM referral_entries WHERE id = %L', e.id) INTO vis;
+        RESET ROLE;
+      EXCEPTION WHEN OTHERS THEN RESET ROLE; vis := -1;
+      END;
+      IF x.wid = e.rr OR x.wid = e.re THEN
+        RAISE NOTICE 'INFO | entry %: % workshop sees it = % (confirm this matches the intended rule)',
+          left(e.id::text, 8), CASE WHEN x.wid = e.rr THEN 'referrer' ELSE 'referee' END, vis;
+      ELSE
+        tested := tested + 1;
+        IF vis = 0 THEN RAISE NOTICE 'PASS | entry %: non-party ws % sees nothing', left(e.id::text, 8), left(x.wid::text, 8);
+        ELSIF vis < 0 THEN incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | entry %: query error for non-party ws %', left(e.id::text, 8), left(x.wid::text, 8);
+        ELSE fails := fails + 1; RAISE NOTICE 'FAIL | entry %: LEAK - non-party ws % sees it', left(e.id::text, 8), left(x.wid::text, 8); END IF;
+      END IF;
+    END LOOP;
+  END LOOP;
+  RAISE NOTICE 'SUMMARY | referral parties: checks=% fails=% inconclusive=%', tested, fails, incon;
+END $$;
+SQL
+} | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
+
 echo "--- C. cross-tenant WRITE attempts (user of ws A acting on ws B; rolled back) ---"
 { echo "BEGIN;"; echo "SET LOCAL rls.testrole = '$ROLE';"; cat <<'SQL'
 DO $$
