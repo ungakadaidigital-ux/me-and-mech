@@ -11,8 +11,15 @@ case "$TEST_DATABASE_URL" in
   *) echo "ABORT: TEST_DATABASE_URL is not a local test DB"; exit 1;;
 esac
 clean(){ sed -E 's/^(psql:[^ ]+ )?NOTICE:  //'; }
-ready(){ for _ in $(seq 1 30); do pg_isready -q -d "$TEST_DATABASE_URL" && return 0; sleep 2; done
-         echo "ABORT: Postgres not ready after 60s (docker logs me-and-mech-db-1 --tail 30)"; exit 1; }
+ready(){ local i err
+  for i in $(seq 1 30); do
+    err=$(psql "$TEST_DATABASE_URL" -X -Atqc "select 1" 2>&1) && return 0
+    sleep 2
+  done
+  echo "ABORT: cannot connect to Postgres after 60s. Last error:"
+  echo "$err" | tail -n 3 | sed 's/^/     > /'
+  echo "     > check: docker ps -a   |   docker logs me-and-mech-db-1 --tail 30   |   command -v psql"
+  exit 1; }
 # run ONE statement; report clearly if it fails or crashes the server
 one(){ ready; local out
   if out=$(psql "$TEST_DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -c "$1" 2>&1); then return 0; fi
