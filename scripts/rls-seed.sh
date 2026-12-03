@@ -23,7 +23,7 @@ DECLARE
   c record; merged jsonb := vals; v jsonb; fk text; cols text; rid uuid; has_id boolean;
 BEGIN
   FOR c IN
-    SELECT a.attname::text AS col, t.typname::text AS typ, t.typtype::text AS ttype, a.atttypid AS typoid
+    SELECT a.attname::text AS col, t.typname::text AS typ, t.typtype::text AS ttype, a.atttypid AS typoid, a.atttypmod AS typmod
     FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
     WHERE a.attrelid = rel AND a.attnum > 0 AND NOT a.attisdropped
       AND a.attnotnull AND NOT a.atthasdef AND a.attidentity = '' AND a.attgenerated = ''
@@ -51,7 +51,13 @@ BEGIN
     ELSIF c.ttype = 'e' THEN
       SELECT to_jsonb(enumlabel::text) INTO v FROM pg_enum WHERE enumtypid = c.typoid ORDER BY enumsortorder LIMIT 1;
     ELSIF c.typ = 'uuid' THEN v := to_jsonb(gen_random_uuid());
-    ELSIF c.typ IN ('text', 'varchar', 'bpchar') THEN v := to_jsonb('seed_' || c.col || '_' || substr(md5(random()::text), 1, 6));
+    ELSIF c.typ IN ('text', 'varchar', 'bpchar') THEN
+      IF c.typ <> 'text' AND c.typmod > 4 AND c.typmod - 4 < 16 THEN
+        v := to_jsonb(upper(substr(md5(random()::text), 1, c.typmod - 4)));   -- short varchar(n): random, fits
+      ELSIF c.typ <> 'text' AND c.typmod > 4 THEN
+        v := to_jsonb(left('seed_' || c.col || '_' || substr(md5(random()::text), 1, 6), c.typmod - 4));
+      ELSE v := to_jsonb('seed_' || c.col || '_' || substr(md5(random()::text), 1, 6));
+      END IF;
     ELSIF c.typ IN ('int2', 'int4', 'int8', 'numeric', 'float4', 'float8') THEN v := to_jsonb(100);
     ELSIF c.typ = 'bool' THEN v := to_jsonb(false);
     ELSIF c.typ IN ('timestamptz', 'timestamp') THEN v := to_jsonb(now());
