@@ -21,6 +21,7 @@ LANGUAGE plpgsql AS $f$
 DECLARE
   rel regclass := ('public.' || quote_ident(tbl))::regclass;
   c record; merged jsonb := vals; v jsonb; fk text; cols text; rid uuid; has_id boolean;
+  wk text := COALESCE(vals->>'workshop_id', vals->>'referrer_workshop_id');
 BEGIN
   FOR c IN
     SELECT a.attname::text AS col, t.typname::text AS typ, t.typtype::text AS ttype, a.atttypid AS typoid, a.atttypmod AS typmod
@@ -37,10 +38,10 @@ BEGIN
       LIMIT 1;
     v := NULL;
     IF fk IS NOT NULL THEN
-      IF merged ? 'workshop_id' THEN
+      IF wk IS NOT NULL THEN
         BEGIN
           EXECUTE format('SELECT to_jsonb(id) FROM %s WHERE workshop_id = $1 LIMIT 1', fk)
-            USING (merged->>'workshop_id')::uuid INTO v;
+            USING wk::uuid INTO v;
         EXCEPTION WHEN OTHERS THEN v := NULL; END;
       END IF;
       IF v IS NULL THEN
@@ -80,12 +81,21 @@ BEGIN
   RETURN rid;
 END $f$;
 
+CREATE FUNCTION pg_temp.try_ins(tbl text, vals jsonb) RETURNS uuid
+LANGUAGE plpgsql AS $g$
+BEGIN
+  RETURN pg_temp.ins(tbl, vals);
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'SKIP | % : % (%)', tbl, SQLERRM, SQLSTATE;
+  RETURN NULL;
+END $g$;
+
 DO $$
 DECLARE
-  w uuid[] := ARRAY[]::uuid[]; i int; wid uuid; uid uuid; t record; pass int; n bigint;
+  w uuid[] := ARRAY[]::uuid[]; i int; wid uuid; uid uuid; t record; pass int; n bigint; e1 uuid; e2 uuid;
 BEGIN
-  -- core chain, one per workshop
-  FOR i IN 1..2 LOOP
+  -- core chain, one per workshop (3: the third is a non-party for referral tests)
+  FOR i IN 1..3 LOOP
     wid := pg_temp.ins('workshops', jsonb_build_object(
       'phone', '98765000' || i || '0', 'shop_name', 'RLSSEED Workshop ' || i,
       'owner_name', 'Seed Owner ' || i, 'city', 'Chennai', 'invoice_prefix', 'RS' || i));
@@ -105,6 +115,15 @@ BEGIN
     RAISE NOTICE 'OK | workshop % seeded (core chain)', i;
   END LOOP;
 
+  -- referral chain: a code per workshop; entries ws1->ws2 and ws2->ws3 (pending); rewards for the two referrers
+  FOR i IN 1..3 LOOP
+    PERFORM pg_temp.try_ins('referral_codes', jsonb_build_object('workshop_id', w[i], 'code', 'MM-RLS00' || i));
+  END LOOP;
+  e1 := pg_temp.try_ins('referral_entries', jsonb_build_object('referrer_workshop_id', w[1], 'referee_workshop_id', w[2], 'status', 'pending'));
+  e2 := pg_temp.try_ins('referral_entries', jsonb_build_object('referrer_workshop_id', w[2], 'referee_workshop_id', w[3], 'status', 'pending'));
+  PERFORM pg_temp.try_ins('reward_transactions', jsonb_build_object('workshop_id', w[1], 'referral_entry_id', e1));
+  PERFORM pg_temp.try_ins('reward_transactions', jsonb_build_object('workshop_id', w[2], 'referral_entry_id', e2));
+
   -- best effort: every other workshop-scoped table (2 passes so parents exist first)
   FOR pass IN 1..2 LOOP
     FOR t IN
@@ -114,7 +133,7 @@ BEGIN
         AND c.table_name IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public')
       ORDER BY 1
     LOOP
-      FOR i IN 1..2 LOOP
+      FOR i IN 1..3 LOOP
         EXECUTE format('SELECT count(*) FROM public.%I WHERE workshop_id = $1', t.tbl) USING w[i] INTO n;
         CONTINUE WHEN n > 0;
         BEGIN
@@ -132,6 +151,9 @@ SELECT 'COUNTS | workshops=' || (SELECT count(*) FROM workshops)
   || ' customers=' || (SELECT count(*) FROM customers)
   || ' vehicles=' || (SELECT count(*) FROM vehicles)
   || ' job_cards=' || (SELECT count(*) FROM job_cards)
-  || ' invoices=' || (SELECT count(*) FROM invoices);
+  || ' invoices=' || (SELECT count(*) FROM invoices)
+  || ' referral_codes=' || (SELECT count(*) FROM referral_codes)
+  || ' referral_entries=' || (SELECT count(*) FROM referral_entries)
+  || ' reward_transactions=' || (SELECT count(*) FROM reward_transactions);
 SQL
 echo "=== done. If an ERROR appears above, send the screenshot (constraint name tells me what to adjust) ==="
