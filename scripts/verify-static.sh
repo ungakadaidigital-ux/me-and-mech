@@ -28,14 +28,22 @@ git ls-files | grep -qE "013_create_referrals" && fail "legacy 013 referrals pre
 
 echo "--- 2. Migrations apply to real Postgres ---"
 if [ -n "${TEST_DATABASE_URL:-}" ] && command -v psql >/dev/null; then
-  psql "$TEST_DATABASE_URL" -qc "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null 2>&1
+  EXIST=$(psql "$TEST_DATABASE_URL" -Atc "select to_regclass('public.workshops') is not null" 2>/dev/null)
+  if [ "$EXIST" = "t" ] && [ "${RESET_SCHEMA:-0}" != "1" ]; then
+    info "migrations already applied - SKIPPED. Fresh DB: docker compose down -v && docker compose up -d db"
+    info "(RESET_SCHEMA=1 drops schema public, which also strips Supabase default grants)"
+    SKIPMIG=1
+  else
+    [ "${RESET_SCHEMA:-0}" = "1" ] && psql "$TEST_DATABASE_URL" -qc "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null 2>&1
+    SKIPMIG=0
+  fi
   OK=0; BAD=0
-  for f in $(git ls-files | grep -E 'migrations/[0-9]{3}_.*\.sql$' | sort); do
+  for f in $( [ "${SKIPMIG:-0}" = "1" ] && echo "" || git ls-files | grep -E 'migrations/[0-9]{3}_.*\.sql$' | sort ); do
     if psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f" >/tmp/mig.log 2>&1; then OK=$((OK+1))
     else BAD=$((BAD+1)); fail "migration $f"; tail -n 5 /tmp/mig.log | sed 's/^/     > /'; fi
   done
-  info "applied OK: $OK | failed: $BAD"
-  [ "$BAD" -eq 0 ] && pass "all migrations apply cleanly" || fail "see failures above"
+  if [ "${SKIPMIG:-0}" = "1" ]; then info "apply step skipped (already applied)"
+  else info "applied OK: $OK | failed: $BAD"; [ "$BAD" -eq 0 ] && pass "all migrations apply cleanly" || fail "see failures above"; fi
   info "tables and RLS flag:"
   psql "$TEST_DATABASE_URL" -Atc "select tablename||'  rls='||rowsecurity from pg_tables where schemaname='public' order by 1;" | sed 's/^/     /'
 else info "SKIPPED (no TEST_DATABASE_URL/psql) - NOT VERIFIED"; fi
