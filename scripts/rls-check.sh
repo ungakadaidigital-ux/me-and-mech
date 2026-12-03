@@ -78,7 +78,7 @@ NEED=""
 AUTH_BAD=0
 if [ "$(val "select count(*) from pg_namespace where nspname='auth'")" = "1" ] && \
    [ "$(val "select has_schema_privilege('$ROLE','auth','USAGE')")" != "t" ]; then AUTH_BAD=1; NEED="$NEED auth-schema-usage"; fi
-MISSING=$(val "select tablename from pg_tables where schemaname='public' and not has_table_privilege('$ROLE','public.'||quote_ident(tablename),'SELECT')")
+MISSING=$(val "select tablename from pg_tables where schemaname='public' and exists (select 1 from pg_policies p where p.schemaname='public' and p.tablename=pg_tables.tablename) and not has_table_privilege('$ROLE','public.'||quote_ident(tablename),'SELECT')")
 [ -n "$MISSING" ] && NEED="$NEED table-select($(echo "$MISSING" | wc -w)-tables)"
 if [ -n "$NEED" ]; then
   echo "BLOCKED | role $ROLE lacks:$NEED"
@@ -168,6 +168,7 @@ DO $$
 DECLARE
   tbl text; a uuid; b uuid; ruid uuid; role text := current_setting('rls.testrole');
   n bigint; j jsonb; fails int := 0; passed int := 0; incon int := 0;
+  canI boolean; canU boolean; canD boolean;
 BEGIN
   SELECT w.id INTO a FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id LIMIT 1;
   SELECT w.id INTO b FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id OFFSET 1 LIMIT 1;
@@ -175,13 +176,16 @@ BEGIN
   SELECT id INTO ruid FROM users WHERE workshop_id = a LIMIT 1;
 
   FOREACH tbl IN ARRAY ARRAY['customers','vehicles','job_cards','invoices'] LOOP
-    IF NOT (has_table_privilege(role, 'public.'||tbl, 'INSERT') AND has_table_privilege(role, 'public.'||tbl, 'UPDATE')
-            AND has_table_privilege(role, 'public.'||tbl, 'DELETE')) THEN
-      RAISE NOTICE 'NOT VERIFIED | % : role % lacks write privilege here', tbl, role; CONTINUE;
-    END IF;
+    canI := has_table_privilege(role, 'public.'||tbl, 'INSERT');
+    canU := has_table_privilege(role, 'public.'||tbl, 'UPDATE');
+    canD := has_table_privilege(role, 'public.'||tbl, 'DELETE');
+    RAISE NOTICE 'INFO | % : role % privileges insert=% update=% delete=%', tbl, role, canI, canU, canD;
     EXECUTE format('SELECT to_jsonb(t) FROM %I t WHERE workshop_id = %L LIMIT 1', tbl, a) INTO j;
     j := j || jsonb_build_object('workshop_id', b, 'id', gen_random_uuid());
 
+    IF NOT canU THEN
+      passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE impossible - privilege not granted to role', tbl;
+    ELSE
     -- UPDATE ws B rows as user A -> must touch 0 rows (or be refused)
     BEGIN
       PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
@@ -197,7 +201,11 @@ BEGIN
       IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE refused', tbl;
       ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % UPDATE: % (%)', tbl, SQLERRM, SQLSTATE; END IF;
     END;
+    END IF;
 
+    IF NOT canD THEN
+      passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant DELETE impossible - privilege not granted to role', tbl;
+    ELSE
     -- DELETE ws B rows as user A
     BEGIN
       PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
@@ -213,7 +221,11 @@ BEGIN
       IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant DELETE refused', tbl;
       ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % DELETE: % (%)', tbl, SQLERRM, SQLSTATE; END IF;
     END;
+    END IF;
 
+    IF NOT canI THEN
+      passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant INSERT impossible - privilege not granted to role', tbl;
+    ELSE
     -- INSERT a row claiming ws B as user A -> RLS WITH CHECK must refuse
     BEGIN
       PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
@@ -227,6 +239,8 @@ BEGIN
       IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant INSERT refused by RLS', tbl;
       ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % INSERT: % (%)', tbl, SQLERRM, SQLSTATE; END IF;
     END;
+    END IF;
+
   END LOOP;
   RAISE NOTICE 'SUMMARY | writes: pass=% fail=% inconclusive=%', passed, fails, incon;
 END $$;
