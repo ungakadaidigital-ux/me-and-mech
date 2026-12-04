@@ -1,0 +1,69 @@
+# Me & Mech — RLS Verification Record (PKG-010)
+
+**Status: DB-level verification IN PROGRESS** (see "Open items" before marking closed)
+**Environment:** GitHub Codespaces, local Postgres (`supabase/postgres:15.1.1.78` via docker compose), 33 migrations applied, seeded test data. **Not staging, not production.**
+**Scripts:** `scripts/rls-seed.sh`, `scripts/rls-check.sh`, `scripts/schema-probe.sh`
+**Last run recorded here:** 2026-12 (fill exact date/time of the final run: `____`)
+
+## 1. What was tested and how
+
+| Part | What it proves | Method |
+|---|---|---|
+| A. Structural | Every `public` table has RLS enabled; policy count per table | `pg_class`, `pg_policies` (read-only) |
+| B. Behavioural read | A user of workshop X sees only workshop X rows, and sees all of them; with no identity sees nothing | Impersonates a seeded user via JWT claims (`sub`) under role `authenticated` (non-bypass); policies resolve workshop through `auth_workshop_id()` |
+| B2. Referral entries | Referrer sees own entry; referee and any other workshop do not | Same impersonation, 3 seeded workshops (ws1->ws2, ws2->ws3) |
+| C. Cross-tenant writes | User of ws A cannot UPDATE / DELETE / INSERT rows of ws B | Same impersonation; executed inside a transaction that is rolled back |
+
+Tests run as role `authenticated`, never as superuser or table owner (both bypass RLS).
+
+## 2. Results
+
+| Check | Result |
+|---|---|
+| Structural | 25 tables, 0 with RLS off, 6 deny-all (no policies, no grants to `authenticated`) |
+| Behavioural read (B) | 36 checks, **0 fails, 0 leaks**; 2 vacuous (`reward_transactions` empty — open item 1) |
+| Referral parties (B2) | 2 checks, 0 fails: referrer sees entry (1), referee sees it (0) |
+| Cross-tenant writes (C) | 12 checks (customers, vehicles, job_cards, invoices x UPDATE/DELETE/INSERT), **12 pass, 0 fail, 0 inconclusive** |
+
+### 2.1 Deny-all tables (service-role only) — ACL evidence
+`audit_logs`, `workshop_invoice_counters`, `otp_requests`, `auth_sessions`, `subscription_events`, `whatsapp_opt_out`
+
+Each has ACL `{postgres=arwdDxt/postgres, service_role=arwdDxt/postgres}`: **no grant to `authenticated` or `anon`**. User-scoped clients get "permission denied" (stricter than an RLS filter). These tables must only be accessed by the backend with the service key.
+
+### 2.2 Privilege model observed
+`authenticated` has `arw` (INSERT, SELECT, UPDATE) and **no DELETE** on core tables (e.g. `customers`). Consistent with the soft-delete rule. Any future migration that grants DELETE to `authenticated` must re-run Part C.
+
+## 3. Decisions recorded
+- **Referee must not see the referral entry** (referrer identity is not disclosed to the referred workshop). Enforced as an assertion in `rls-check.sh` Part B2.
+- Backend-only tables stay deny-all at privilege level (no policies added).
+
+## 4. Known limits (do NOT over-claim)
+1. Tested on a local Postgres with simulated JWT claims, **not through PostgREST/Supabase Auth**. Staging verification is still required (see section 5).
+2. The backend uses the Supabase **service key**, which bypasses RLS. RLS protects direct client access (mobile anon key + user JWT); **API-level isolation is a separate, mandatory test**.
+3. Tables without a `workshop_id` column are outside Part B (4 deny-all tables covered by ACL evidence, `referral_entries` by B2). Remaining uncovered tables: `____` (list via the query in section 6).
+4. Read/write tests depend on seed data; a table with no rows proves nothing (reported as VACUOUS).
+5. Seed uses auto-filled values; policies depending on specific column values (status, roles) are only tested with the seeded values.
+
+## 5. Open items before closing PKG-010 (DB level)
+1. `reward_transactions`: seed row not created (reason: `____`). Close by seeding, then confirm VACUOUS = 0.
+2. List and justify any other table outside Part B (section 4.3).
+3. Final clean run on a **fresh DB** (`docker compose down -v && docker compose up -d db`), then: migrations -> `rls-seed.sh` -> `rls-check.sh`, all with 0 FAIL / 0 INCONCLUSIVE / 0 VACUOUS.
+4. Repeat Part A-C on the **staging Supabase project** with real PostgREST/Auth.
+5. API-level cross-tenant test (Workshop A JWT must get 404/empty for Workshop B data).
+
+## 6. Reproduce
+```bash
+export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/postgres"
+bash scripts/verify-static.sh | tee apps/backend/verify-report.txt   # migrations
+bash scripts/rls-seed.sh
+bash scripts/rls-check.sh | grep -v '^PASS' | tee apps/backend/rls-report.txt
+
+# tables outside Part B:
+psql "$TEST_DATABASE_URL" -Atc "select tablename from pg_tables where schemaname='public' and tablename<>'workshops' and tablename not in (select table_name from information_schema.columns where table_schema='public' and column_name='workshop_id') order by 1"
+```
+Outcome labels: PASS / FAIL / VACUOUS (nothing proven) / INCONCLUSIVE / NOT VERIFIED. Only PASS counts as verified.
+
+## 7. Operational notes
+- Test scripts refuse to run unless `TEST_DATABASE_URL` points to localhost/db/127.0.0.1.
+- Do not run `GRANT` statements on the local `supabase/postgres` image: they crashed the server (segfault) during testing. Use a fresh DB so Supabase default grants are intact.
+- `*-report.txt` outputs are gitignored; this file is the permanent record.
