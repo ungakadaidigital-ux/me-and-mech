@@ -162,7 +162,7 @@ BEGIN
 END $$;
 SQL
 } | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
-echo "--- B2. referral_entries: a workshop that is NOT a party must never see the entry ---"
+echo "--- B2. referral_entries visibility: referrer sees it, referee and everyone else must not ---"
 { echo "SET rls.testrole = '$ROLE';"; cat <<'SQL'
 DO $$
 DECLARE
@@ -182,9 +182,15 @@ BEGIN
         RESET ROLE;
       EXCEPTION WHEN OTHERS THEN RESET ROLE; vis := -1;
       END;
-      IF x.wid = e.rr OR x.wid = e.re THEN
-        RAISE NOTICE 'INFO | entry %: % workshop sees it = % (confirm this matches the intended rule)',
-          left(e.id::text, 8), CASE WHEN x.wid = e.rr THEN 'referrer' ELSE 'referee' END, vis;
+      IF x.wid = e.rr THEN
+        tested := tested + 1;
+        IF vis = 1 THEN RAISE NOTICE 'PASS | entry %: referrer ws % sees its own entry', left(e.id::text, 8), left(x.wid::text, 8);
+        ELSE fails := fails + 1; RAISE NOTICE 'FAIL | entry %: referrer cannot see its own entry (visible=%)', left(e.id::text, 8), vis; END IF;
+      ELSIF x.wid = e.re THEN
+        tested := tested + 1;   -- DECISION: referee must NOT see who referred them
+        IF vis = 0 THEN RAISE NOTICE 'PASS | entry %: referee ws % cannot see it (referrer identity hidden, by decision)', left(e.id::text, 8), left(x.wid::text, 8);
+        ELSIF vis < 0 THEN incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | entry %: query error for referee ws %', left(e.id::text, 8), left(x.wid::text, 8);
+        ELSE fails := fails + 1; RAISE NOTICE 'FAIL | entry %: referee CAN see it - contradicts the privacy decision', left(e.id::text, 8); END IF;
       ELSE
         tested := tested + 1;
         IF vis = 0 THEN RAISE NOTICE 'PASS | entry %: non-party ws % sees nothing', left(e.id::text, 8), left(x.wid::text, 8);
