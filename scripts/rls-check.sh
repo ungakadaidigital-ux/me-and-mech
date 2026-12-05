@@ -9,7 +9,11 @@ cd "$(dirname "$0")/.."
 : "${TEST_DATABASE_URL:?TEST_DATABASE_URL not set}"
 case "$TEST_DATABASE_URL" in
   *@db:*|*@localhost:*|*@127.0.0.1:*) ;;
-  *) echo "ABORT: TEST_DATABASE_URL is not a local test DB"; exit 1;;
+  *) if [ -n "${STAGING_REF:-}" ] && printf '%s' "$TEST_DATABASE_URL" | grep -q "$STAGING_REF"; then
+       echo "INFO | running against STAGING project $STAGING_REF (read-only checks + rolled-back writes)"
+     else
+       echo "ABORT: not a local DB. For staging: export STAGING_REF=<staging project ref> (must appear in the URL)"; exit 1
+     fi;;
 esac
 clean(){ sed -E 's/^(psql:[^ ]+ )?NOTICE:  //'; }
 ready(){ local i err
@@ -204,6 +208,56 @@ END $$;
 SQL
 } | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
 
+echo "--- B3. child tables scoped through a parent (no workshop_id column) ---"
+{ echo "SET rls.testrole = '$ROLE';"; cat <<'SQL'
+DO $$
+DECLARE
+  t record; a uuid; b uuid; r uuid; ruid uuid; role text := current_setting('rls.testrole');
+  own bigint; tot bigint; vis bigint; pol int; fails int := 0; tested int := 0; vac int := 0;
+BEGIN
+  SELECT w.id INTO a FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id LIMIT 1;
+  SELECT w.id INTO b FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id OFFSET 1 LIMIT 1;
+  IF b IS NULL THEN RAISE NOTICE 'NOT VERIFIED | need 2 workshops with users'; RETURN; END IF;
+  FOR t IN
+    SELECT c.conrelid::regclass::text AS tbl, a.attname::text AS fkcol, c.confrelid::regclass::text AS parent
+    FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace AND array_length(c.conkey, 1) = 1
+      AND c.conrelid::regclass::text <> 'referral_entries'
+      AND NOT EXISTS (SELECT 1 FROM pg_attribute x WHERE x.attrelid = c.conrelid AND x.attname = 'workshop_id' AND NOT x.attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_attribute y WHERE y.attrelid = c.confrelid AND y.attname = 'workshop_id' AND NOT y.attisdropped)
+    ORDER BY 1
+  LOOP
+    SELECT count(*) INTO pol FROM pg_policies WHERE schemaname = 'public' AND tablename = t.tbl;
+    EXECUTE format('SELECT count(*) FROM %s', t.tbl) INTO tot;
+    FOREACH r IN ARRAY ARRAY[a, b] LOOP
+      SELECT id INTO ruid FROM users WHERE workshop_id = r LIMIT 1;
+      EXECUTE format('SELECT count(*) FROM %1$s c JOIN %2$s p ON p.id = c.%3$I WHERE p.workshop_id = %4$L', t.tbl, t.parent, t.fkcol, r) INTO own;
+      BEGIN
+        PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+        PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+        EXECUTE format('SET LOCAL ROLE %I', role);
+        EXECUTE format('SELECT count(*) FROM %s', t.tbl) INTO vis;
+        RESET ROLE;
+      EXCEPTION WHEN OTHERS THEN
+        RESET ROLE;
+        IF SQLSTATE = '42501' AND pol = 0 THEN tested := tested + 1; RAISE NOTICE 'PASS | % : deny-all, privilege refused', t.tbl; CONTINUE; END IF;
+        RAISE NOTICE 'FAIL | % : query error as % : %', t.tbl, role, SQLERRM; fails := fails + 1; CONTINUE;
+      END;
+      tested := tested + 1;
+      IF pol = 0 THEN
+        IF vis = 0 THEN RAISE NOTICE 'PASS | % : deny-all confirmed', t.tbl;
+        ELSE fails := fails + 1; RAISE NOTICE 'FAIL | % : no policies but % rows visible', t.tbl, vis; END IF;
+      ELSIF tot = 0 THEN vac := vac + 1; RAISE NOTICE 'VACUOUS | % : table empty (parent=%), nothing proven', t.tbl, t.parent;
+      ELSIF vis > own THEN fails := fails + 1; RAISE NOTICE 'FAIL | % : LEAK - ws % sees % foreign rows (via %.%)', t.tbl, left(r::text,8), vis - own, t.parent, t.fkcol;
+      ELSIF vis < own THEN fails := fails + 1; RAISE NOTICE 'FAIL | % : visible % but own % (ws %) - over-blocking', t.tbl, vis, own, left(r::text,8);
+      ELSE RAISE NOTICE 'PASS | % : isolated via %.% (ws % sees % own, 0 foreign)', t.tbl, t.parent, t.fkcol, left(r::text,8), own; END IF;
+    END LOOP;
+  END LOOP;
+  RAISE NOTICE 'SUMMARY | child tables: checks=% fails=% vacuous=%', tested, fails, vac;
+END $$;
+SQL
+} | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
+
 echo "--- C. cross-tenant WRITE attempts (user of ws A acting on ws B; rolled back) ---"
 { echo "BEGIN;"; echo "SET LOCAL rls.testrole = '$ROLE';"; cat <<'SQL'
 DO $$
@@ -285,6 +339,93 @@ BEGIN
 
   END LOOP;
   RAISE NOTICE 'SUMMARY | writes: pass=% fail=% inconclusive=%', passed, fails, incon;
+END $$;
+SQL
+echo "ROLLBACK;"; } | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
+echo "--- C2. child tables: cross-tenant WRITE attempts (user of ws A on ws B parents; rolled back) ---"
+{ echo "BEGIN;"; echo "SET LOCAL rls.testrole = '$ROLE';"; cat <<'SQL'
+DO $$
+DECLARE
+  t record; a uuid; b uuid; ruid uuid; pidA uuid; pidB uuid; role text := current_setting('rls.testrole');
+  n bigint; j jsonb; fails int := 0; passed int := 0; incon int := 0; vac int := 0; canI boolean; canU boolean; canD boolean;
+BEGIN
+  SELECT w.id INTO a FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id LIMIT 1;
+  SELECT w.id INTO b FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id OFFSET 1 LIMIT 1;
+  IF b IS NULL THEN RAISE NOTICE 'NOT VERIFIED | need 2 workshops with users'; RETURN; END IF;
+  SELECT id INTO ruid FROM users WHERE workshop_id = a LIMIT 1;
+  FOR t IN
+    SELECT c.conrelid::regclass::text AS tbl, a.attname::text AS fkcol, c.confrelid::regclass::text AS parent
+    FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace AND array_length(c.conkey, 1) = 1
+      AND c.conrelid::regclass::text <> 'referral_entries'
+      AND NOT EXISTS (SELECT 1 FROM pg_attribute x WHERE x.attrelid = c.conrelid AND x.attname = 'workshop_id' AND NOT x.attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_attribute y WHERE y.attrelid = c.confrelid AND y.attname = 'workshop_id' AND NOT y.attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.conrelid::regclass::text)
+    ORDER BY 1
+  LOOP
+    canI := has_table_privilege(role, t.tbl, 'INSERT');
+    canU := has_table_privilege(role, t.tbl, 'UPDATE');
+    canD := has_table_privilege(role, t.tbl, 'DELETE');
+    RAISE NOTICE 'INFO | % (via %.%): role % privileges insert=% update=% delete=%', t.tbl, t.parent, t.fkcol, role, canI, canU, canD;
+    EXECUTE format('SELECT id FROM %s WHERE workshop_id = %L LIMIT 1', t.parent, a) INTO pidA;
+    EXECUTE format('SELECT id FROM %s WHERE workshop_id = %L LIMIT 1', t.parent, b) INTO pidB;
+    EXECUTE format('SELECT to_jsonb(c) FROM %s c WHERE %I = %L LIMIT 1', t.tbl, t.fkcol, pidA) INTO j;
+    IF pidA IS NULL OR pidB IS NULL OR j IS NULL THEN vac := vac + 1; RAISE NOTICE 'VACUOUS | % : no seeded rows for ws A/B parents', t.tbl; CONTINUE; END IF;
+    j := j || jsonb_build_object(t.fkcol, pidB, 'id', gen_random_uuid());
+
+    IF NOT canU THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE impossible - privilege not granted', t.tbl;
+    ELSE
+      BEGIN
+        PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+        PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+        EXECUTE format('SET LOCAL ROLE %I', role);
+        EXECUTE format('UPDATE %s SET %I = %I WHERE %I = %L', t.tbl, t.fkcol, t.fkcol, t.fkcol, pidB);
+        GET DIAGNOSTICS n = ROW_COUNT;
+        RESET ROLE;
+        IF n = 0 THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE touched 0 rows', t.tbl;
+        ELSE fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant UPDATE changed % rows (WRITE LEAK)', t.tbl, n; END IF;
+      EXCEPTION WHEN OTHERS THEN
+        RESET ROLE;
+        IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE refused', t.tbl;
+        ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % UPDATE: % (%)', t.tbl, SQLERRM, SQLSTATE; END IF;
+      END;
+    END IF;
+
+    IF NOT canD THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant DELETE impossible - privilege not granted', t.tbl;
+    ELSE
+      BEGIN
+        PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+        PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+        EXECUTE format('SET LOCAL ROLE %I', role);
+        EXECUTE format('DELETE FROM %s WHERE %I = %L', t.tbl, t.fkcol, pidB);
+        GET DIAGNOSTICS n = ROW_COUNT;
+        RESET ROLE;
+        IF n = 0 THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant DELETE touched 0 rows', t.tbl;
+        ELSE fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant DELETE removed % rows (WRITE LEAK)', t.tbl, n; END IF;
+      EXCEPTION WHEN OTHERS THEN
+        RESET ROLE;
+        IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant DELETE refused', t.tbl;
+        ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % DELETE: % (%)', t.tbl, SQLERRM, SQLSTATE; END IF;
+      END;
+    END IF;
+
+    IF NOT canI THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant INSERT impossible - privilege not granted', t.tbl;
+    ELSE
+      BEGIN
+        PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
+        PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
+        EXECUTE format('SET LOCAL ROLE %I', role);
+        EXECUTE format('INSERT INTO %1$s SELECT * FROM jsonb_populate_record(NULL::%1$s, $1)', t.tbl) USING j;
+        RESET ROLE;
+        fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant INSERT SUCCEEDED (WRITE LEAK)', t.tbl;
+      EXCEPTION WHEN OTHERS THEN
+        RESET ROLE;
+        IF SQLSTATE = '42501' THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant INSERT refused by RLS', t.tbl;
+        ELSE incon := incon + 1; RAISE NOTICE 'INCONCLUSIVE | % INSERT: % (%)', t.tbl, SQLERRM, SQLSTATE; END IF;
+      END;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'SUMMARY | child writes: pass=% fail=% inconclusive=% vacuous=%', passed, fails, incon, vac;
 END $$;
 SQL
 echo "ROLLBACK;"; } | psql "$TEST_DATABASE_URL" -X -q 2>&1 | clean
