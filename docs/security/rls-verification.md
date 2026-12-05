@@ -3,7 +3,7 @@
 **Status: DB-level verification IN PROGRESS** (see "Open items" before marking closed)
 **Environment:** GitHub Codespaces, local Postgres (`supabase/postgres:15.1.1.78` via docker compose), 33 migrations applied, seeded test data. **Not staging, not production.**
 **Scripts:** `scripts/rls-seed.sh`, `scripts/rls-check.sh`, `scripts/schema-probe.sh`
-**Last run recorded here:** 2026-12 (fill exact date/time of the final run: `____`)
+**Results above are from the run before the B3/C2 additions. Date of final clean run:** `____` (fill after the final run)
 
 ## 1. What was tested and how
 
@@ -12,7 +12,9 @@
 | A. Structural | Every `public` table has RLS enabled; policy count per table | `pg_class`, `pg_policies` (read-only) |
 | B. Behavioural read | A user of workshop X sees only workshop X rows, and sees all of them; with no identity sees nothing | Impersonates a seeded user via JWT claims (`sub`) under role `authenticated` (non-bypass); policies resolve workshop through `auth_workshop_id()` |
 | B2. Referral entries | Referrer sees own entry; referee and any other workshop do not | Same impersonation, 3 seeded workshops (ws1->ws2, ws2->ws3) |
+| B3. Child tables | `job_card_items`, `invoice_line_items` (no `workshop_id`; scoped through parent job card / invoice) are isolated | Rows visible to a user must equal rows whose parent belongs to that workshop (visible > own = leak) |
 | C. Cross-tenant writes | User of ws A cannot UPDATE / DELETE / INSERT rows of ws B | Same impersonation; executed inside a transaction that is rolled back |
+| C2. Child-table writes | User of ws A cannot add/change/delete line items under ws B's job cards / invoices | Same, using literal parent ids of ws B (so the child policy, not parent visibility, decides) |
 
 Tests run as role `authenticated`, never as superuser or table owner (both bypass RLS).
 
@@ -21,7 +23,7 @@ Tests run as role `authenticated`, never as superuser or table owner (both bypas
 | Check | Result |
 |---|---|
 | Structural | 25 tables, 0 with RLS off, 6 deny-all (no policies, no grants to `authenticated`) |
-| Behavioural read (B) | 36 checks, **0 fails, 0 leaks**; 2 vacuous (`reward_transactions` empty — open item 1) |
+| Behavioural read (B) | 36 checks, **0 fails, 0 leaks**; 2 vacuous (`reward_transactions` empty — open item 1; fix applied, re-run pending) |
 | Referral parties (B2) | 2 checks, 0 fails: referrer sees entry (1), referee sees it (0) |
 | Cross-tenant writes (C) | 12 checks (customers, vehicles, job_cards, invoices x UPDATE/DELETE/INSERT), **12 pass, 0 fail, 0 inconclusive** |
 
@@ -40,15 +42,15 @@ Each has ACL `{postgres=arwdDxt/postgres, service_role=arwdDxt/postgres}`: **no 
 ## 4. Known limits (do NOT over-claim)
 1. Tested on a local Postgres with simulated JWT claims, **not through PostgREST/Supabase Auth**. Staging verification is still required (see section 5).
 2. The backend uses the Supabase **service key**, which bypasses RLS. RLS protects direct client access (mobile anon key + user JWT); **API-level isolation is a separate, mandatory test**.
-3. Tables without a `workshop_id` column are outside Part B (4 deny-all tables covered by ACL evidence, `referral_entries` by B2). Remaining uncovered tables: `____` (list via the query in section 6).
+3. Tables without a `workshop_id` column are outside Part B: 4 deny-all tables (ACL evidence), `referral_entries` (B2), and `job_card_items` / `invoice_line_items` (child tables, B3/C2 — added after the first run, results pending).
 4. Read/write tests depend on seed data; a table with no rows proves nothing (reported as VACUOUS).
 5. Seed uses auto-filled values; policies depending on specific column values (status, roles) are only tested with the seeded values.
 
 ## 5. Open items before closing PKG-010 (DB level)
-1. `reward_transactions`: seed row not created (reason: `____`). Close by seeding, then confirm VACUOUS = 0.
-2. List and justify any other table outside Part B (section 4.3).
+1. `reward_transactions`: seed failed because of CHECK `reward_transactions_reward_type_check` (allowed: `days_15`, `month_1`, `month_2`, `discount_20`); NOT NULL columns: `referral_entry_id`, `workshop_id`, `reward_type`, `idempotency_key`. Seed now supplies valid values — re-run and confirm VACUOUS = 0.
+2. `job_card_items` and `invoice_line_items`: now covered by B3/C2 — confirm results (0 FAIL, 0 VACUOUS).
 3. Final clean run on a **fresh DB** (`docker compose down -v && docker compose up -d db`), then: migrations -> `rls-seed.sh` -> `rls-check.sh`, all with 0 FAIL / 0 INCONCLUSIVE / 0 VACUOUS.
-4. Repeat Part A-C on the **staging Supabase project** with real PostgREST/Auth.
+4. Repeat Part A-C2 on the **staging Supabase project** (exists; 33 migrations applied per project owner — to be confirmed by the run). Use the Session pooler URL, `STAGING_REF` guard; checks are read-only and writes are rolled back; never run `rls-seed.sh` on staging.
 5. API-level cross-tenant test (Workshop A JWT must get 404/empty for Workshop B data).
 
 ## 6. Reproduce
