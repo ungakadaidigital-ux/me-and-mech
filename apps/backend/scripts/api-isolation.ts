@@ -1,0 +1,309 @@
+/**
+ * Me & Mech - API-level tenant isolation test (STAGING ONLY).
+ *
+ * Proves, through the real HTTP API, that a valid token of workshop A can never read or modify
+ * workshop B's data, that client-supplied workshop_id is ignored, and that invalid / wrong-type
+ * tokens are rejected.
+ *
+ * Outcomes: PASS | FAIL | INCONCLUSIVE (route/setup mismatch - proves nothing) | INFO.
+ * Only PASS counts as verified. Run via: bash scripts/api-isolation.sh
+ */
+import jwt from 'jsonwebtoken';
+import { createClient } from '@supabase/supabase-js';
+import { env } from '../src/config/env';
+import { mintAccessToken } from '../src/lib/jwt';
+
+type Row = Record<string, unknown>;
+type Kind = 'PASS' | 'FAIL' | 'INCONCLUSIVE' | 'INFO';
+
+const BASE = process.env.API_BASE ?? 'http://localhost:3000';
+const counts: Record<Kind, number> = { PASS: 0, FAIL: 0, INCONCLUSIVE: 0, INFO: 0 };
+
+function report(kind: Kind, msg: string): void {
+  counts[kind] += 1;
+  process.stdout.write(`${kind} | ${msg}\n`);
+}
+
+const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
+const ok2xx = (s: number): boolean => s >= 200 && s < 300;
+
+async function call(
+  method: string,
+  path: string,
+  token?: string,
+  body?: unknown,
+): Promise<{ status: number; text: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token !== undefined) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, text: await res.text() };
+}
+
+interface Resource {
+  name: string;
+  table: string;
+  bases: string[]; // candidate API base paths; the first one whose own-record read returns 200 is used
+}
+
+const RESOURCES: Resource[] = [
+  { name: 'customer', table: 'customers', bases: ['/api/v1/customers'] },
+  { name: 'vehicle', table: 'vehicles', bases: ['/api/v1/vehicles'] },
+  { name: 'job card', table: 'job_cards', bases: ['/api/v1/job-cards', '/api/v1/jobs'] },
+  { name: 'invoice', table: 'invoices', bases: ['/api/v1/invoices'] },
+];
+
+interface Tenant {
+  workshop: Row;
+  user: Row;
+  rows: Record<string, Row>;
+  token: string;
+}
+
+const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { persistSession: false },
+});
+
+async function firstRow(table: string, workshopId: string): Promise<Row | null> {
+  const { data, error } = await admin.from(table).select('*').eq('workshop_id', workshopId).limit(1);
+  if (error !== null || data === null || data.length === 0) return null;
+  return data[0] as Row;
+}
+
+async function rowById(table: string, id: string): Promise<Row | null> {
+  const { data, error } = await admin.from(table).select('*').eq('id', id).limit(1);
+  if (error !== null || data === null || data.length === 0) return null;
+  return data[0] as Row;
+}
+
+async function loadTenants(): Promise<Tenant[]> {
+  const { data } = await admin.from('workshops').select('*').limit(25);
+  const found: Tenant[] = [];
+  for (const w of (data ?? []) as Row[]) {
+    const wid = str(w['id']);
+    const user = await firstRow('users', wid);
+    if (user === null) continue;
+    const rows: Record<string, Row> = {};
+    let complete = true;
+    for (const r of RESOURCES) {
+      const row = await firstRow(r.table, wid);
+      if (row === null) {
+        complete = false;
+        break;
+      }
+      rows[r.table] = row;
+    }
+    if (!complete) continue;
+    const trial = w['trial_ends_at'];
+    const token = mintAccessToken({
+      userId: str(user['id']),
+      workshopId: wid,
+      appRole: 'OWNER', // most privileged role: if OWNER cannot cross tenants, nobody can
+      subscriptionStatus: str(w['subscription_status']) || 'active',
+      trialEndsAt: trial === null || trial === undefined ? null : str(trial),
+    });
+    found.push({ workshop: w, user, rows, token });
+    if (found.length === 2) break;
+  }
+  return found;
+}
+
+const rowOf = (t: Tenant, table: string): Row => t.rows[table] ?? {};
+
+async function main(): Promise<void> {
+  const ref = process.env.STAGING_REF ?? '';
+  if (ref === '' || !env.SUPABASE_URL.includes(ref)) {
+    process.stdout.write('ABORT | STAGING_REF must be set and appear in SUPABASE_URL (staging only)\n');
+    process.exitCode = 2;
+    return;
+  }
+
+  const health = await call('GET', '/health').catch(() => null);
+  if (health === null || health.status !== 200) {
+    process.stdout.write(`ABORT | backend not reachable at ${BASE}/health\n`);
+    process.exitCode = 2;
+    return;
+  }
+
+  const tenants = await loadTenants();
+  const A = tenants[0];
+  const B = tenants[1];
+  if (A === undefined || B === undefined) {
+    process.stdout.write(
+      'ABORT | need 2 staging workshops, each with a user and a row in customers, vehicles, job_cards, invoices (run seed.ts on staging)\n',
+    );
+    process.exitCode = 2;
+    return;
+  }
+  process.stdout.write(`INFO | workshop A=${str(A.workshop['id']).slice(0, 8)} B=${str(B.workshop['id']).slice(0, 8)}\n`);
+
+  // Identifiers of B that must never appear in any 2xx response given to A
+  const aValues = new Set<string>([
+    str(A.workshop['id']),
+    str(A.user['id']),
+    str(rowOf(A, 'customers')['phone']),
+    ...RESOURCES.map((r) => str(rowOf(A, r.table)['id'])),
+  ]);
+  const leakIds = [
+    str(B.workshop['id']),
+    str(B.user['id']),
+    str(rowOf(B, 'customers')['phone']),
+    ...RESOURCES.map((r) => str(rowOf(B, r.table)['id'])),
+  ].filter((v) => v.length >= 8 && !aValues.has(v));
+  const leaks = (text: string): string[] => leakIds.filter((v) => text.includes(v)).map((v) => v.slice(0, 8));
+
+  // 1 + 2. positive control, then cross-tenant single-record read
+  const bases: Record<string, string> = {};
+  for (const r of RESOURCES) {
+    const idA = str(rowOf(A, r.table)['id']);
+    const idB = str(rowOf(B, r.table)['id']);
+    let base = '';
+    let last = 0;
+    for (const cand of r.bases) {
+      const res = await call('GET', `${cand}/${idA}`, A.token);
+      last = res.status;
+      if (res.status === 200) {
+        base = cand;
+        break;
+      }
+    }
+    if (base === '') {
+      report('INCONCLUSIVE', `${r.name}: own record not readable (last status ${last}); route/shape mismatch, nothing proven`);
+      continue;
+    }
+    bases[r.table] = base;
+    report('PASS', `${r.name}: own record readable via ${base} (positive control)`);
+
+    const cross = await call('GET', `${base}/${idB}`, A.token);
+    if (ok2xx(cross.status)) {
+      const l = leaks(cross.text);
+      if (l.length > 0) report('FAIL', `${r.name}: workshop A READ workshop B's record (status ${cross.status}, leaked ids ${l.join(',')})`);
+      else report('PASS', `${r.name}: cross-tenant read returned ${cross.status} but no foreign data in body`);
+    } else if (cross.status === 404 || cross.status === 403) {
+      report('PASS', `${r.name}: cross-tenant read refused (${cross.status})`);
+    } else {
+      report('INCONCLUSIVE', `${r.name}: cross-tenant read returned unexpected status ${cross.status}`);
+    }
+  }
+
+  // 3. list endpoints never contain B's identifiers
+  for (const r of RESOURCES) {
+    const base = bases[r.table];
+    if (base === undefined) continue;
+    const res = await call('GET', `${base}?limit=200&page=1`, A.token);
+    if (res.status !== 200) {
+      report('INCONCLUSIVE', `${r.name}: list ${base} returned ${res.status}`);
+      continue;
+    }
+    const l = leaks(res.text);
+    if (l.length > 0) report('FAIL', `${r.name}: list for A contains B's identifiers ${l.join(',')}`);
+    else report('PASS', `${r.name}: list for A has no foreign identifiers`);
+  }
+
+  // 4. cross-tenant writes must be refused and must not change B's row
+  const writes: Array<{ table: string; label: string; method: string; body?: unknown }> = [
+    { table: 'customers', label: 'customer PATCH', method: 'PATCH', body: { name: 'ISOLATION-TEST-HACK' } },
+    { table: 'customers', label: 'customer DELETE', method: 'DELETE' },
+    { table: 'job_cards', label: 'job card PATCH', method: 'PATCH', body: { notes: 'ISOLATION-TEST-HACK' } },
+  ];
+  for (const w of writes) {
+    const base = bases[w.table];
+    if (base === undefined) continue;
+    const idB = str(rowOf(B, w.table)['id']);
+    const before = JSON.stringify(await rowById(w.table, idB));
+    const res = await call(w.method, `${base}/${idB}`, A.token, w.body);
+    const after = JSON.stringify(await rowById(w.table, idB));
+    if (before !== after) report('FAIL', `${w.label}: workshop B's row CHANGED (status ${res.status})`);
+    else if (ok2xx(res.status)) report('FAIL', `${w.label}: API reported success (${res.status}) on another workshop's record`);
+    else if (res.status === 403 || res.status === 404 || res.status === 405) report('PASS', `${w.label}: refused (${res.status}), B's row unchanged`);
+    else report('INCONCLUSIVE', `${w.label}: status ${res.status}, B's row unchanged (check validation vs authorization)`);
+  }
+
+  // 5. a client-supplied workshop_id must be ignored (or rejected)
+  const custBase = bases['customers'];
+  if (custBase !== undefined) {
+    const phone = `9${Math.floor(100000000 + Math.random() * 899999999)}`;
+    const res = await call('POST', custBase, A.token, {
+      name: 'Isolation Test',
+      phone,
+      workshop_id: str(B.workshop['id']),
+    });
+    if (ok2xx(res.status)) {
+      const m = /"id"\s*:\s*"([0-9a-fA-F-]{36})"/.exec(res.text);
+      let made: Row | null = m !== null && m[1] !== undefined ? await rowById('customers', m[1]) : null;
+      if (made === null) {
+        const { data } = await admin.from('customers').select('*').eq('phone', phone).limit(1);
+        made = data !== null && data.length > 0 ? (data[0] as Row) : null;
+      }
+      if (made === null) {
+        report('INCONCLUSIVE', 'spoofed workshop_id: created (2xx) but row not found to verify');
+      } else {
+        if (str(made['workshop_id']) === str(A.workshop['id'])) report('PASS', 'spoofed workshop_id ignored: record created under the caller\'s workshop');
+        else report('FAIL', `spoofed workshop_id HONOURED: record created under workshop ${str(made['workshop_id']).slice(0, 8)}`);
+        await admin.from('customers').delete().eq('id', str(made['id'])); // cleanup
+      }
+    } else if (res.status === 400 || res.status === 422) {
+      report('PASS', `spoofed workshop_id rejected by validation (${res.status})`);
+    } else {
+      report('INCONCLUSIVE', `spoofed workshop_id: status ${res.status}`);
+    }
+  }
+
+  // 6. token abuse: every one of these must be rejected (401/403)
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    sub: str(A.user['id']),
+    role: 'authenticated',
+    app_role: 'OWNER',
+    workshop_id: str(A.workshop['id']),
+    subscription_status: 'active',
+    trial_ends_at: null,
+    aud: 'authenticated',
+    iat: now,
+    exp: now + 3600,
+  };
+  const b64 = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const probe = `${custBase ?? '/api/v1/customers'}?limit=1`;
+  const abuse: Array<{ label: string; token?: string }> = [
+    { label: 'no token' },
+    { label: 'garbage token', token: 'not.a.jwt' },
+    { label: 'wrong signing secret', token: jwt.sign(payload, 'wrong-secret-wrong-secret-wrong-secret', { algorithm: 'HS256' }) },
+    { label: 'expired token', token: jwt.sign({ ...payload, iat: now - 7200, exp: now - 3600 }, env.JWT_SECRET, { algorithm: 'HS256' }) },
+    { label: 'alg=none token', token: `${b64({ alg: 'none', typ: 'JWT' })}.${b64(payload)}.` },
+    {
+      label: 'onboarding-proof token used as access token',
+      token: jwt.sign({ type: 'onboarding_proof', phone: '9876500000' }, env.JWT_SECRET, { algorithm: 'HS256', expiresIn: 600 }),
+    },
+  ];
+  for (const a of abuse) {
+    const res = await call('GET', probe, a.token);
+    if (res.status === 401 || res.status === 403) report('PASS', `${a.label}: rejected (${res.status})`);
+    else if (ok2xx(res.status)) report('FAIL', `${a.label}: ACCEPTED (${res.status})`);
+    else report('INCONCLUSIVE', `${a.label}: unexpected status ${res.status}`);
+  }
+
+  // 7. informational: token whose sub is A's user but whose workshop_id claim says B
+  const idBCust = str(rowOf(B, 'customers')['id']);
+  if (custBase !== undefined) {
+    const forged = jwt.sign({ ...payload, workshop_id: str(B.workshop['id']) }, env.JWT_SECRET, { algorithm: 'HS256' });
+    const res = await call('GET', `${custBase}/${idBCust}`, forged);
+    if (ok2xx(res.status) && leaks(res.text).length > 0) {
+      report('INFO', 'claim/sub mismatch: backend TRUSTS the workshop_id claim; RLS did not override it (only exploitable if JWT_SECRET leaks)');
+    } else {
+      report('INFO', `claim/sub mismatch refused (${res.status}): RLS / user-scoped client overrides the claim (defense in depth)`);
+    }
+  }
+
+  process.stdout.write(
+    `SUMMARY | pass=${counts.PASS} fail=${counts.FAIL} inconclusive=${counts.INCONCLUSIVE} info=${counts.INFO}\n`,
+  );
+  process.exitCode = counts.FAIL > 0 ? 1 : 0;
+}
+
+main().catch((e: unknown) => {
+  process.stderr.write(`ERROR | ${e instanceof Error ? e.message : String(e)}\n`);
+  process.exitCode = 2;
+});
