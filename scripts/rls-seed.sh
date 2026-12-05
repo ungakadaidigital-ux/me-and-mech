@@ -92,7 +92,7 @@ END $g$;
 
 DO $$
 DECLARE
-  w uuid[] := ARRAY[]::uuid[]; i int; wid uuid; uid uuid; t record; pass int; n bigint; e1 uuid; e2 uuid;
+  w uuid[] := ARRAY[]::uuid[]; i int; wid uuid; uid uuid; t record; pass int; n bigint; e1 uuid; e2 uuid; e3 uuid; pid uuid;
 BEGIN
   -- core chain, one per workshop (3: the third is a non-party for referral tests)
   FOR i IN 1..3 LOOP
@@ -115,14 +115,16 @@ BEGIN
     RAISE NOTICE 'OK | workshop % seeded (core chain)', i;
   END LOOP;
 
-  -- referral chain: a code per workshop; entries ws1->ws2 and ws2->ws3 (pending); rewards for the two referrers
+  -- referral chain: a code per workshop; entries ws1->ws2, ws2->ws3, ws3->ws1 (pending); a reward for each referrer
   FOR i IN 1..3 LOOP
     PERFORM pg_temp.try_ins('referral_codes', jsonb_build_object('workshop_id', w[i], 'code', 'MM-RLS00' || i));
   END LOOP;
   e1 := pg_temp.try_ins('referral_entries', jsonb_build_object('referrer_workshop_id', w[1], 'referee_workshop_id', w[2], 'status', 'pending'));
   e2 := pg_temp.try_ins('referral_entries', jsonb_build_object('referrer_workshop_id', w[2], 'referee_workshop_id', w[3], 'status', 'pending'));
-  PERFORM pg_temp.try_ins('reward_transactions', jsonb_build_object('workshop_id', w[1], 'referral_entry_id', e1));
-  PERFORM pg_temp.try_ins('reward_transactions', jsonb_build_object('workshop_id', w[2], 'referral_entry_id', e2));
+  e3 := pg_temp.try_ins('referral_entries', jsonb_build_object('referrer_workshop_id', w[3], 'referee_workshop_id', w[1], 'status', 'pending'));
+  PERFORM pg_temp.try_ins('reward_transactions', jsonb_build_object('workshop_id', w[1], 'referral_entry_id', e1, 'reward_type', 'days_15', 'idempotency_key', 'rls-seed-1'));
+  PERFORM pg_temp.try_ins('reward_transactions', jsonb_build_object('workshop_id', w[2], 'referral_entry_id', e2, 'reward_type', 'days_15', 'idempotency_key', 'rls-seed-2'));
+  PERFORM pg_temp.try_ins('reward_transactions', jsonb_build_object('workshop_id', w[3], 'referral_entry_id', e3, 'reward_type', 'days_15', 'idempotency_key', 'rls-seed-3'));
 
   -- best effort: every other workshop-scoped table (2 passes so parents exist first)
   FOR pass IN 1..2 LOOP
@@ -144,6 +146,26 @@ BEGIN
       END LOOP;
     END LOOP;
   END LOOP;
+
+  -- child tables scoped through a parent (e.g. job_card_items, invoice_line_items): one row per workshop's parent
+  FOR t IN
+    SELECT c.conrelid::regclass::text AS tbl, a.attname::text AS fkcol, c.confrelid::regclass::text AS parent
+    FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace AND array_length(c.conkey, 1) = 1
+      AND c.conrelid::regclass::text <> 'referral_entries'
+      AND NOT EXISTS (SELECT 1 FROM pg_attribute x WHERE x.attrelid = c.conrelid AND x.attname = 'workshop_id' AND NOT x.attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_attribute y WHERE y.attrelid = c.confrelid AND y.attname = 'workshop_id' AND NOT y.attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.conrelid::regclass::text)
+    ORDER BY 1
+  LOOP
+    FOR i IN 1..3 LOOP
+      EXECUTE format('SELECT id FROM %s WHERE workshop_id = $1 LIMIT 1', t.parent) USING w[i] INTO pid;
+      CONTINUE WHEN pid IS NULL;
+      EXECUTE format('SELECT count(*) FROM %s WHERE %I = $1', t.tbl, t.fkcol) USING pid INTO n;
+      CONTINUE WHEN n > 0;
+      PERFORM pg_temp.try_ins(t.tbl, jsonb_build_object(t.fkcol, pid));
+    END LOOP;
+  END LOOP;
 END $$;
 
 SELECT 'COUNTS | workshops=' || (SELECT count(*) FROM workshops)
@@ -154,6 +176,8 @@ SELECT 'COUNTS | workshops=' || (SELECT count(*) FROM workshops)
   || ' invoices=' || (SELECT count(*) FROM invoices)
   || ' referral_codes=' || (SELECT count(*) FROM referral_codes)
   || ' referral_entries=' || (SELECT count(*) FROM referral_entries)
-  || ' reward_transactions=' || (SELECT count(*) FROM reward_transactions);
+  || ' reward_transactions=' || (SELECT count(*) FROM reward_transactions)
+  || ' job_card_items=' || (SELECT count(*) FROM job_card_items)
+  || ' invoice_line_items=' || (SELECT count(*) FROM invoice_line_items);
 SQL
 echo "=== done. If an ERROR appears above, send the screenshot (constraint name tells me what to adjust) ==="
