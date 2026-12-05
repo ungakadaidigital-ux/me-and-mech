@@ -45,7 +45,10 @@ Each has ACL `{postgres=arwdDxt/postgres, service_role=arwdDxt/postgres}`: **no 
 
 ## 4. Known limits (do NOT over-claim)
 1. Tested on a local Postgres with simulated JWT claims, **not through PostgREST/Supabase Auth**. Staging verification is still required (see section 5).
-2. The backend (custom JWT, `lib/jwt.ts`) uses the Supabase **service key**, which bypasses RLS. RLS protects direct client access (mobile anon key + user JWT); **API-level isolation is a separate, mandatory test**.
+2. **Architecture facts observed (2026-12-05):**
+   - The mobile app has **no direct Supabase client** (`grep -rln "createClient\|@supabase" apps/mobile/src` returned nothing). The backend API is the only gateway to the database.
+   - The backend authenticates with its **own stateless HS256 JWT** (`src/lib/jwt.ts`, `src/middleware/authenticate.ts`); `req.auth.workshopId` comes from the signed `workshop_id` claim. There is no per-request DB lookup of the session.
+   - The backend uses the Supabase **service key** for (at least some) queries, which bypasses RLS. *To confirm:* whether any repository uses a user-scoped client. If none does, RLS is **defense in depth**, and **API-level isolation (the backend's `workshop_id` filtering) is the primary control and must be proven by its own test** (open item 5).
 3. Tables without a `workshop_id` column are outside Part B: 4 deny-all tables (ACL evidence), `referral_entries` (B2), and `job_card_items` / `invoice_line_items` (child tables, B3/C2 — added after the first run, results pending).
 4. Read/write tests depend on seed data; a table with no rows proves nothing (reported as VACUOUS).
 5. Seed uses auto-filled values; policies depending on specific column values (status, roles) are only tested with the seeded values.
