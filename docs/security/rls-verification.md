@@ -53,6 +53,25 @@ Each has ACL `{postgres=arwdDxt/postgres, service_role=arwdDxt/postgres}`: **no 
 4. Read/write tests depend on seed data; a table with no rows proves nothing (reported as VACUOUS).
 5. Seed uses auto-filled values; policies depending on specific column values (status, roles) are only tested with the seeded values.
 
+## 4A. RLS-bypass inventory (observed 2026-12-06, grep of `apps/backend/src`; code review pending)
+
+Modules importing the **service-key** client (`db/admin-client.ts`) bypass RLS; each must scope by workshop in code:
+
+| Module | Nature | Review priority |
+|---|---|---|
+| `invoice/invoice.service.ts` | user-facing, money | **High** — covered by API isolation test |
+| `subscription/subscription.service.ts` | billing state per workshop | High |
+| `notification/notification.repository.ts` | per-workshop notifications | High |
+| `pdf/pdf-storage.ts` | invoice PDFs in Storage (path/signed URL) | High — verify path prefixed by workshopId |
+| `engagement/engagement.service.ts` | per-workshop engagement data | Medium |
+| `lib/audio-storage.ts` | voice recordings in Storage | Medium — verify path prefix |
+| `db/repository-factory.ts` | builds repositories | Medium — confirm which client customer/vehicle/job-card repositories get |
+| `auth/auth.routes.ts`, `auth/otp.service.ts`, `auth/session.service.ts`, `onboarding/*` | system-level, pre-workshop | Low (no tenant yet) |
+| `referral/reward-worker.service.ts`, `lib/security-audit.ts` | system workers / audit | Low |
+
+Modules importing the **user-scoped** client (`db/user-client.ts`, anon key + caller's JWT, RLS applies): only `middleware/attach-repositories.ts`. So RLS protects whatever the per-request repositories handle; everything above relies on application-level `workshop_id` scoping.
+Tool: `scripts/admin-client-audit.sh` (heuristic review aid, not proof).
+
 ## 5. Open items before closing PKG-010 (DB level)
 1. ~~`reward_transactions` vacuous~~ — closed (seed now supplies a valid `reward_type` and `idempotency_key`).
 2. ~~`job_card_items` / `invoice_line_items` uncovered~~ — read isolation closed (B3). Child-table INSERT test (C2) is INCONCLUSIVE until the harness fix is re-run.
