@@ -74,7 +74,9 @@ All other `.from()` calls in these files contained a workshop reference within 8
 
 **`createAdminRepositories()` call sites (service key, RLS bypassed):**
 - `job-card/job-card.controller.ts` L27: `new ReferralService(req.repos, createAdminRepositories()).checkAndMarkSuccess(req.auth!.workshopId).catch(() => {})` — scoped by the JWT workshop id (as the factory comment requires). Finding: the empty `.catch(() => {})` swallows failures silently; referral rewards could fail with no trace. Log the error.
-- `referral/referral.routes.ts` L26, L39: user-facing referral endpoints use admin repositories (cross-workshop by nature). **Review pending:** confirm responses never reveal the referrer's identity to the referee (privacy decision, section 3), and that stats endpoints return only the caller's own entries. The DB-level RLS decision cannot protect these paths.
+- `referral/referral.routes.ts` L26, L39: user-facing referral endpoints (`GET /referral/me`, `POST /referral/apply`) use admin repositories (cross-workshop by nature) and scope by `req.auth.workshopId`. **Review pending:** `POST /referral/apply` returns the whole entry (`data: entry`); if that row carries `referrer_workshop_id`, it contradicts the privacy decision (section 3) because DB-level RLS does not protect this path. Covered by `api-isolation.ts` (referral privacy block). Input validation: `code: z.string().min(6)` has no maximum length (add `.max()` and normalise case).
+- `POST /internal/referral-reward-worker` (same router) is gated only by `verifyQStashSignature`; `api-isolation.ts` checks that unsigned and ordinary-user-token calls are rejected.
+- `getSignedInvoicePdfUrl` has exactly one caller (`invoice.service.ts:143`, `invoice.pdfUrl`); the guard recommended above is defence in depth.
 
 ## 5. Open items before closing PKG-010 (DB level)
 1. ~~`reward_transactions` vacuous~~ — closed (seed now supplies a valid `reward_type` and `idempotency_key`).
