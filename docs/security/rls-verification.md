@@ -53,24 +53,24 @@ Each has ACL `{postgres=arwdDxt/postgres, service_role=arwdDxt/postgres}`: **no 
 4. Read/write tests depend on seed data; a table with no rows proves nothing (reported as VACUOUS).
 5. Seed uses auto-filled values; policies depending on specific column values (status, roles) are only tested with the seeded values.
 
-## 4A. RLS-bypass inventory (observed 2026-12-06, grep of `apps/backend/src`; code review pending)
+## 4A. RLS-bypass inventory (admin-client audit, 2026-12-06; code review pending)
 
-Modules importing the **service-key** client (`db/admin-client.ts`) bypass RLS; each must scope by workshop in code:
+**Design (from `db/repository-factory.ts`, confirmed in code comments):** `createRepositories(userScopedClient)` is the default for request handlers (RLS enforced); `createAdminRepositories()` (service key, RLS bypassed) is documented for explicitly cross-workshop code (referral logic, workers) and must scope by a workshop id from the verified JWT. Only `middleware/attach-repositories.ts` imports the user-scoped client.
 
-| Module | Nature | Review priority |
+Files that import the **admin (service-key)** client and what `scripts/admin-client-audit.sh` flagged (heuristic: no `workshop_id`/`workshopId` within 8 lines of a `.from()`):
+
+| File | Flagged calls | Assessment / action |
 |---|---|---|
-| `invoice/invoice.service.ts` | user-facing, money | **High** — covered by API isolation test |
-| `subscription/subscription.service.ts` | billing state per workshop | High |
-| `notification/notification.repository.ts` | per-workshop notifications | High |
-| `pdf/pdf-storage.ts` | invoice PDFs in Storage (path/signed URL) | High — verify path prefixed by workshopId |
-| `engagement/engagement.service.ts` | per-workshop engagement data | Medium |
-| `lib/audio-storage.ts` | voice recordings in Storage | Medium — verify path prefix |
-| `db/repository-factory.ts` | builds repositories | Medium — confirm which client customer/vehicle/job-card repositories get |
-| `auth/auth.routes.ts`, `auth/otp.service.ts`, `auth/session.service.ts`, `onboarding/*` | system-level, pre-workshop | Low (no tenant yet) |
-| `referral/reward-worker.service.ts`, `lib/security-audit.ts` | system workers / audit | Low |
+| `invoice/invoice.service.ts` | `invoice_line_items` (L112) | **Review first.** User-facing money data via service key. Hypothesis (unverified): `authenticated` has no UPDATE/DELETE on line items, so draft edits use the admin client. Verify the invoice's ownership is checked before this call. |
+| `pdf/pdf-storage.ts` | Storage `upload` (L20), `createSignedUrl` (L30) | **Review.** Verify object path is prefixed by `workshopId`, signed-URL TTL, and that callers check invoice ownership first. |
+| `engagement/engagement.service.ts` | `workshops` (L80, L105) | Review: likely cross-workshop scheduled jobs (expected) — confirm no user-facing path. |
+| `notification/notification.repository.ts` | `notification_log` (L19, L32, L76), `whatsapp_opt_out` (L41) | System send-log / opt-out keyed by phone or message id — confirm no user-facing read of other workshops' logs. |
+| `subscription/subscription.service.ts` | `subscription_events` (L50) | Webhook/system event log — expected. |
+| `referral/reward-worker.service.ts` | `reward_transactions` update (L96) | Worker — expected; confirm update is by primary key. |
+| `auth/session.service.ts` | `auth_sessions`, `users` (L49–87) | System-level, keyed by session/user id — expected. |
+| `auth/*`, `onboarding/*`, `lib/security-audit.ts`, `lib/audio-storage.ts` | — | System-level / pre-tenant; verify audio object path prefix. |
 
-Modules importing the **user-scoped** client (`db/user-client.ts`, anon key + caller's JWT, RLS applies): only `middleware/attach-repositories.ts`. So RLS protects whatever the per-request repositories handle; everything above relies on application-level `workshop_id` scoping.
-Tool: `scripts/admin-client-audit.sh` (heuristic review aid, not proof).
+All other `.from()` calls in these files contained a workshop reference within 8 lines (OK) — a heuristic, **not proof**.
 
 ## 5. Open items before closing PKG-010 (DB level)
 1. ~~`reward_transactions` vacuous~~ — closed (seed now supplies a valid `reward_type` and `idempotency_key`).
