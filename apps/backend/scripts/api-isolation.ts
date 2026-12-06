@@ -222,6 +222,40 @@ async function main(): Promise<void> {
     else report('INCONCLUSIVE', `${w.label}: status ${res.status}, B's row unchanged (check validation vs authorization)`);
   }
 
+  // 4b. invoice side-actions: A must not fetch a PDF for, or trigger a WhatsApp send of, B's invoice.
+  //     The control call on A's own invoice tells a missing route (404/405) apart from a real refusal.
+  const invBase = bases['invoices'];
+  if (invBase !== undefined) {
+    const idAInv = str(rowOf(A, 'invoices')['id']);
+    const idBInv = str(rowOf(B, 'invoices')['id']);
+    const actions = [
+      { label: 'invoice PDF', method: 'GET', suffix: '/pdf' },
+      { label: 'invoice send-whatsapp', method: 'POST', suffix: '/send-whatsapp' },
+    ];
+    for (const act of actions) {
+      const before = JSON.stringify(await rowById('invoices', idBInv));
+      const own = await call(act.method, `${invBase}/${idAInv}${act.suffix}`, A.token);
+      const foreign = await call(act.method, `${invBase}/${idBInv}${act.suffix}`, A.token);
+      const after = JSON.stringify(await rowById('invoices', idBInv));
+      if (act.suffix === '/pdf' && ok2xx(own.status)) {
+        const prefixed = own.text.includes(str(A.workshop['id']));
+        report('INFO', `${act.label}: own response ${own.status}; workshop id present in returned path/url: ${prefixed ? 'yes' : 'NO (check the storage object path prefix)'}`);
+      }
+      if (own.status === 404 || own.status === 405) {
+        report('INCONCLUSIVE', `${act.label}: route not found for own invoice (${own.status}); nothing proven`);
+      } else if (before !== after) {
+        report('FAIL', `${act.label}: workshop B's invoice row CHANGED (status ${foreign.status})`);
+      } else if (ok2xx(foreign.status)) {
+        const l = leaks(foreign.text);
+        report('FAIL', `${act.label}: workshop A got ${foreign.status} for workshop B's invoice${l.length > 0 ? ` (leaked ids ${l.join(',')})` : ''}`);
+      } else if (foreign.status === 403 || foreign.status === 404) {
+        report('PASS', `${act.label}: refused for another workshop's invoice (${foreign.status}; own invoice returned ${own.status})`);
+      } else {
+        report('INCONCLUSIVE', `${act.label}: foreign status ${foreign.status} (own ${own.status})`);
+      }
+    }
+  }
+
   // 5. a client-supplied workshop_id must be ignored (or rejected)
   const custBase = bases['customers'];
   if (custBase !== undefined) {
