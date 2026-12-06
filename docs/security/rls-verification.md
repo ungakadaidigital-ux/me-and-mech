@@ -61,8 +61,8 @@ Files that import the **admin (service-key)** client and what `scripts/admin-cli
 
 | File | Flagged calls | Assessment / action |
 |---|---|---|
-| `invoice/invoice.service.ts` | `invoice_line_items` (L112) | **Review first.** User-facing money data via service key. Hypothesis (unverified): `authenticated` has no UPDATE/DELETE on line items, so draft edits use the admin client. Verify the invoice's ownership is checked before this call. |
-| `pdf/pdf-storage.ts` | Storage `upload` (L20), `createSignedUrl` (L30) | **Review.** Verify object path is prefixed by `workshopId`, signed-URL TTL, and that callers check invoice ownership first. |
+| `invoice/invoice.service.ts` | `invoice_line_items` SELECT (L111-114) | **Reviewed 2026-12-06: no cross-tenant risk found.** The read is by `invoice.id` of an invoice created earlier in the same call through the user-scoped repository (`this.repos.invoices`, `workshopId` passed explicitly). Backlog (low): read line items through a user-scoped repository method instead of the admin client, and remove the `as any` cast (L119). PDF failure is non-fatal by design (logged, invoice kept). |
+| `pdf/pdf-storage.ts` | Storage `upload` (L20), `createSignedUrl` (L30) | **Reviewed 2026-12-06.** Upload path is `${workshopId}/${invoiceId}.pdf` (prefix confirmed). **Gap:** `getSignedInvoicePdfUrl(storagePath)` signs ANY path with the service key and has no ownership check of its own; it is safe only if every caller passes a path read from a workshop-scoped invoice row. Hardening: accept `workshopId` and refuse paths not starting with `${workshopId}/` (and containing `..`). Also confirm bucket `invoices` is **private** (`select id, public from storage.buckets`). Signed URL TTL 1 hour. |
 | `engagement/engagement.service.ts` | `workshops` (L80, L105) | Review: likely cross-workshop scheduled jobs (expected) — confirm no user-facing path. |
 | `notification/notification.repository.ts` | `notification_log` (L19, L32, L76), `whatsapp_opt_out` (L41) | System send-log / opt-out keyed by phone or message id — confirm no user-facing read of other workshops' logs. |
 | `subscription/subscription.service.ts` | `subscription_events` (L50) | Webhook/system event log — expected. |
@@ -71,6 +71,10 @@ Files that import the **admin (service-key)** client and what `scripts/admin-cli
 | `auth/*`, `onboarding/*`, `lib/security-audit.ts`, `lib/audio-storage.ts` | — | System-level / pre-tenant; verify audio object path prefix. |
 
 All other `.from()` calls in these files contained a workshop reference within 8 lines (OK) — a heuristic, **not proof**.
+
+**`createAdminRepositories()` call sites (service key, RLS bypassed):**
+- `job-card/job-card.controller.ts` L27: `new ReferralService(req.repos, createAdminRepositories()).checkAndMarkSuccess(req.auth!.workshopId).catch(() => {})` — scoped by the JWT workshop id (as the factory comment requires). Finding: the empty `.catch(() => {})` swallows failures silently; referral rewards could fail with no trace. Log the error.
+- `referral/referral.routes.ts` L26, L39: user-facing referral endpoints use admin repositories (cross-workshop by nature). **Review pending:** confirm responses never reveal the referrer's identity to the referee (privacy decision, section 3), and that stats endpoints return only the caller's own entries. The DB-level RLS decision cannot protect these paths.
 
 ## 5. Open items before closing PKG-010 (DB level)
 1. ~~`reward_transactions` vacuous~~ — closed (seed now supplies a valid `reward_type` and `idempotency_key`).
