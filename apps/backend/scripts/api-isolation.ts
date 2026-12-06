@@ -32,8 +32,9 @@ async function call(
   path: string,
   token?: string,
   body?: unknown,
+  extra?: Record<string, string>,
 ): Promise<{ status: number; text: string }> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(extra ?? {}) };
   if (token !== undefined) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(`${BASE}${path}`, {
     method,
@@ -256,6 +257,44 @@ async function main(): Promise<void> {
     }
   }
 
+  // 4c. referral privacy: the referee (A) applies B's code. The responses A receives must not reveal who
+  //     referred them (recorded decision). NOTE: creates then removes a referral_entries row on staging;
+  //     /referral/apply is rate limited (3 per 24h), repeated runs may return 429 (INCONCLUSIVE).
+  let refBase = '';
+  for (const cand of ['/api/v1/referral', '/api/v1/referrals']) {
+    const r = await call('GET', `${cand}/me`, A.token);
+    if (r.status === 200) {
+      refBase = cand;
+      break;
+    }
+  }
+  if (refBase === '') {
+    report('INCONCLUSIVE', 'referral: GET /referral/me did not return 200 for A; route/shape mismatch, nothing proven');
+  } else {
+    report('PASS', `referral: own status readable via ${refBase}/me (positive control)`);
+    const { data: codes } = await admin.from('referral_codes').select('*').eq('workshop_id', str(B.workshop['id'])).limit(1);
+    const first = codes === null ? undefined : codes[0];
+    const codeB = first === undefined ? '' : str((first as Row)['code']);
+    if (codeB === '') {
+      report('INCONCLUSIVE', 'referral: workshop B has no referral code to apply');
+    } else {
+      await admin.from('referral_entries').delete().eq('referee_workshop_id', str(A.workshop['id']));
+      const apply = await call('POST', `${refBase}/apply`, A.token, { code: codeB });
+      if (ok2xx(apply.status)) {
+        const l1 = leaks(apply.text);
+        if (l1.length > 0) report('FAIL', `referral: /apply response reveals the referrer's identifiers to the referee (${l1.join(',')}); return only {id, status, created_at}`);
+        else report('PASS', 'referral: /apply response does not reveal the referrer');
+        const meAfter = await call('GET', `${refBase}/me`, A.token);
+        const l2 = leaks(meAfter.text);
+        if (l2.length > 0) report('FAIL', `referral: /me for the referee reveals the referrer's identifiers (${l2.join(',')})`);
+        else report('PASS', 'referral: /me for the referee does not reveal the referrer');
+      } else {
+        report('INCONCLUSIVE', `referral: /apply returned ${apply.status} (409 = already referred, 429 = rate limited)`);
+      }
+      await admin.from('referral_entries').delete().eq('referee_workshop_id', str(A.workshop['id'])); // cleanup
+    }
+  }
+
   // 5. a client-supplied workshop_id must be ignored (or rejected)
   const custBase = bases['customers'];
   if (custBase !== undefined) {
@@ -317,6 +356,31 @@ async function main(): Promise<void> {
     if (res.status === 401 || res.status === 403) report('PASS', `${a.label}: rejected (${res.status})`);
     else if (ok2xx(res.status)) report('FAIL', `${a.label}: ACCEPTED (${res.status})`);
     else report('INCONCLUSIVE', `${a.label}: unexpected status ${res.status}`);
+  }
+
+  // 6b. QStash-only internal endpoint: unsigned requests and ordinary user tokens must be rejected,
+  //     otherwise anyone could trigger reward processing.
+  const fakeEntry = '00000000-0000-4000-8000-000000000000';
+  const internalPaths = ['/api/v1/internal/referral-reward-worker', '/internal/referral-reward-worker'];
+  const cases: Array<{ label: string; token?: string; extra?: Record<string, string> }> = [
+    { label: 'no signature, no token' },
+    { label: 'invalid Upstash-Signature', extra: { 'Upstash-Signature': 'invalid' } },
+    { label: 'valid USER token but no QStash signature', token: A.token },
+  ];
+  for (const c of cases) {
+    const results = await Promise.all(
+      internalPaths.map((pth) => call('POST', pth, c.token, { referral_entry_id: fakeEntry }, c.extra)),
+    );
+    const live = results.filter((r) => r.status !== 404);
+    if (live.length === 0) {
+      report('INCONCLUSIVE', `internal reward worker (${c.label}): route not found at ${internalPaths.join(' or ')}`);
+    } else if (live.some((r) => ok2xx(r.status))) {
+      report('FAIL', `internal reward worker (${c.label}): ACCEPTED (${live.map((r) => r.status).join(',')}); anyone can trigger reward processing`);
+    } else if (live.every((r) => r.status === 401 || r.status === 403)) {
+      report('PASS', `internal reward worker (${c.label}): rejected (${live.map((r) => r.status).join(',')})`);
+    } else {
+      report('INCONCLUSIVE', `internal reward worker (${c.label}): status ${live.map((r) => r.status).join(',')}`);
+    }
   }
 
   // 7. informational: token whose sub is A's user but whose workshop_id claim says B
