@@ -282,7 +282,7 @@ async function main(): Promise<void> {
       const apply = await call('POST', `${refBase}/apply`, A.token, { code: codeB });
       if (ok2xx(apply.status)) {
         const l1 = leaks(apply.text);
-        if (l1.length > 0) report('FAIL', `referral: /apply response reveals the referrer's identifiers to the referee (${l1.join(',')}); return only {id, status, created_at}`);
+        if (l1.length > 0) report('FAIL', `referral: /apply response reveals the referrer's identifiers to the referee (${l1.join(',')}); the service is expected to return only {id, status, expiresAt}`);
         else report('PASS', 'referral: /apply response does not reveal the referrer');
         const meAfter = await call('GET', `${refBase}/me`, A.token);
         const l2 = leaks(meAfter.text);
