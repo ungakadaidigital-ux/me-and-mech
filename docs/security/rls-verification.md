@@ -27,7 +27,7 @@ Tests run as role `authenticated`, never as superuser or table owner (both bypas
 | Referral parties (B2) | 9 checks (3 entries x 3 workshops), **0 fails**: referrer sees own entry, referee and third workshop do not |
 | Child tables read (B3) | 8 checks, **0 fails, 0 vacuous** (`job_card_items`, `invoice_line_items` + parent-scoped tables) |
 | Cross-tenant writes (C) | 12 checks (customers, vehicles, job_cards, invoices x UPDATE/DELETE/INSERT), **12 pass, 0 fail, 0 inconclusive** |
-| Child-table writes (C2) | UPDATE/DELETE: 4 pass. INSERT: **2 INCONCLUSIVE** — test harness copied a GENERATED column (`amount`); harness fixed, re-run pending |
+| Child-table writes (C2) | UPDATE/DELETE: 4 pass. INSERT: **2 INCONCLUSIVE** — test harness copied a GENERATED column (`amount`); harness fix v2 (INSERT now lists only non-generated columns; removing the key from the copied row was not enough because `INSERT ... SELECT *` still supplies a value for the generated column), re-run pending |
 
 Latest local run: **2026-12-05 10:29 IST** (non-fresh DB; see open item 3).
 
