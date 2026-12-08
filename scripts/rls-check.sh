@@ -263,7 +263,7 @@ echo "--- C. cross-tenant WRITE attempts (user of ws A acting on ws B; rolled ba
 DO $$
 DECLARE
   tbl text; a uuid; b uuid; ruid uuid; role text := current_setting('rls.testrole');
-  n bigint; j jsonb; fails int := 0; passed int := 0; incon int := 0; gc record;
+  n bigint; j jsonb; fails int := 0; passed int := 0; incon int := 0; cols text;
   canI boolean; canU boolean; canD boolean;
 BEGIN
   SELECT w.id INTO a FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id LIMIT 1;
@@ -278,7 +278,7 @@ BEGIN
     RAISE NOTICE 'INFO | % : role % privileges insert=% update=% delete=%', tbl, role, canI, canU, canD;
     EXECUTE format('SELECT to_jsonb(t) FROM %I t WHERE workshop_id = %L LIMIT 1', tbl, a) INTO j;
     j := j || jsonb_build_object('workshop_id', b, 'id', gen_random_uuid());
-    FOR gc IN SELECT attname::text AS nm FROM pg_attribute WHERE attrelid = ('public.' || quote_ident(tbl))::regclass AND attgenerated <> '' AND NOT attisdropped LOOP j := j - gc.nm; END LOOP;
+    SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum) INTO cols FROM pg_attribute WHERE attrelid = ('public.' || quote_ident(tbl))::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = '' AND attidentity <> 'a';
 
     IF NOT canU THEN
       passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE impossible - privilege not granted to role', tbl;
@@ -328,7 +328,7 @@ BEGIN
       PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
       PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
       EXECUTE format('SET LOCAL ROLE %I', role);
-      EXECUTE format('INSERT INTO %1$I SELECT * FROM jsonb_populate_record(NULL::%1$I, $1)', tbl) USING j;
+      EXECUTE format('INSERT INTO %1$I (%2$s) SELECT %2$s FROM jsonb_populate_record(NULL::%1$I, $1)', tbl, cols) USING j;
       RESET ROLE;
       fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant INSERT SUCCEEDED (WRITE LEAK)', tbl;
     EXCEPTION WHEN OTHERS THEN
@@ -348,7 +348,7 @@ echo "--- C2. child tables: cross-tenant WRITE attempts (user of ws A on ws B pa
 DO $$
 DECLARE
   t record; a uuid; b uuid; ruid uuid; pidA uuid; pidB uuid; role text := current_setting('rls.testrole');
-  n bigint; j jsonb; fails int := 0; passed int := 0; incon int := 0; vac int := 0; canI boolean; canU boolean; canD boolean; gc record;
+  n bigint; j jsonb; fails int := 0; passed int := 0; incon int := 0; vac int := 0; canI boolean; canU boolean; canD boolean; cols text;
 BEGIN
   SELECT w.id INTO a FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id LIMIT 1;
   SELECT w.id INTO b FROM workshops w WHERE EXISTS (SELECT 1 FROM users u WHERE u.workshop_id = w.id) ORDER BY w.id OFFSET 1 LIMIT 1;
@@ -373,7 +373,7 @@ BEGIN
     EXECUTE format('SELECT to_jsonb(c) FROM %s c WHERE %I = %L LIMIT 1', t.tbl, t.fkcol, pidA) INTO j;
     IF pidA IS NULL OR pidB IS NULL OR j IS NULL THEN vac := vac + 1; RAISE NOTICE 'VACUOUS | % : no seeded rows for ws A/B parents', t.tbl; CONTINUE; END IF;
     j := j || jsonb_build_object(t.fkcol, pidB, 'id', gen_random_uuid());
-    FOR gc IN SELECT attname::text AS nm FROM pg_attribute WHERE attrelid = t.tbl::regclass AND attgenerated <> '' AND NOT attisdropped LOOP j := j - gc.nm; END LOOP;
+    SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum) INTO cols FROM pg_attribute WHERE attrelid = t.tbl::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = '' AND attidentity <> 'a';
 
     IF NOT canU THEN passed := passed + 1; RAISE NOTICE 'PASS | % : cross-tenant UPDATE impossible - privilege not granted', t.tbl;
     ELSE
@@ -417,7 +417,7 @@ BEGIN
         PERFORM set_config('request.jwt.claims', json_build_object('sub', ruid, 'role', 'authenticated')::text, true);
         PERFORM set_config('request.jwt.claim.sub', ruid::text, true);
         EXECUTE format('SET LOCAL ROLE %I', role);
-        EXECUTE format('INSERT INTO %1$s SELECT * FROM jsonb_populate_record(NULL::%1$s, $1)', t.tbl) USING j;
+        EXECUTE format('INSERT INTO %1$s (%2$s) SELECT %2$s FROM jsonb_populate_record(NULL::%1$s, $1)', t.tbl, cols) USING j;
         RESET ROLE;
         fails := fails + 1; RAISE NOTICE 'FAIL | % : cross-tenant INSERT SUCCEEDED (WRITE LEAK)', t.tbl;
       EXCEPTION WHEN OTHERS THEN
