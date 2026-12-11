@@ -1,0 +1,156 @@
+name: DB and RLS verify
+
+# Fresh Postgres on every run: migrations -> unit tests -> RLS seed -> RLS check.
+# Uses NO secrets (dummy env only), so it is safe for pull requests. Never touches staging or production.
+on:
+  pull_request:
+    paths:
+      - 'apps/backend/**'
+      - 'packages/shared/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/db-verify.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/backend/**'
+      - 'packages/shared/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/db-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  db-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: supabase/postgres:15.1.1.78
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -h localhost"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      CI: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check required scripts exist
+        run: |
+          missing=0
+          for f in scripts/make-test-env.sh scripts/verify-static.sh scripts/rls-seed.sh scripts/rls-check.sh; do
+            [ -f "$f" ] || { echo "::error::MISSING $f"; missing=1; }
+          done
+          if [ -f scripts/rls-check.sh ] && ! grep -q "string_agg(quote_ident(attname)" scripts/rls-check.sh; then
+            echo "::error::scripts/rls-check.sh is an old version (INSERT tests would be INCONCLUSIVE)"; missing=1
+          fi
+          exit $missing
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package (only if it has a build script)
+        run: npm run build --workspace=@me-and-mech/shared --if-present
+
+      - name: Generate dummy test env (no real secrets)
+        run: bash scripts/make-test-env.sh
+
+      - name: Make sure psql is available
+        run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+
+      - name: Wait for Postgres (3 consecutive successful connections)
+        run: |
+          ok=0
+          for i in $(seq 1 40); do
+            if psql "$TEST_DATABASE_URL" -Atqc "select 1" >/dev/null 2>&1; then
+              ok=$((ok+1))
+              [ "$ok" -ge 3 ] && break
+            else
+              ok=0
+            fi
+            sleep 3
+          done
+          [ "$ok" -ge 3 ] || { echo "::error::Postgres did not become ready"; exit 1; }
+          psql "$TEST_DATABASE_URL" -Atc "select version()"
+
+      - name: Verify (unit tests, migrations, canonical checks, build and boot)
+        run: |
+          mkdir -p reports
+          bash scripts/verify-static.sh 2>&1 | tee reports/verify-report.txt
+
+      - name: Seed RLS fixtures (3 workshops)
+        run: bash scripts/rls-seed.sh 2>&1 | tee reports/rls-seed-report.txt
+
+      - name: RLS check
+        run: bash scripts/rls-check.sh 2>&1 | tee reports/rls-report.txt
+
+      - name: Gate - fail on any FAIL / INCONCLUSIVE / VACUOUS / NOT VERIFIED
+        run: |
+          fail=0
+          need() { grep -qF "$2" "$1" || { echo "::error::missing marker in $1: $2"; fail=1; }; }
+          bad()  { if grep -nE "$2" "$1"; then echo "::error::forbidden line(s) found in $1"; fail=1; fi; }
+
+          need reports/verify-report.txt "PASS | backend tests"
+          need reports/verify-report.txt "PASS | all migrations apply cleanly"
+          need reports/verify-report.txt "PASS | backend build"
+          need reports/verify-report.txt "PASS | GET /health"
+          bad  reports/verify-report.txt '^FAIL '
+
+          need reports/rls-seed-report.txt "COUNTS | workshops=3"
+          bad  reports/rls-seed-report.txt 'ERROR:'
+
+          for k in "structural:" "behavioural:" "referral parties:" "child tables:" "writes:" "child writes:"; do
+            need reports/rls-report.txt "SUMMARY | $k"
+          done
+          bad  reports/rls-report.txt '^(FAIL|INCONCLUSIVE|VACUOUS|NOT VERIFIED|BLOCKED|ABORT)'
+          bad  reports/rls-report.txt '(fails?|inconclusive|vacuous|rls_off)=[1-9]'
+          exit $fail
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### RLS check results"
+            echo '```'
+            grep -h "^SUMMARY" reports/rls-report.txt 2>/dev/null || echo "(no summary produced)"
+            echo '```'
+            echo "### Verify results"
+            echo '```'
+            grep -hE "^(PASS|FAIL) " reports/verify-report.txt 2>/dev/null | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-verify-reports
+          path: reports/
+          retention-days: 7
