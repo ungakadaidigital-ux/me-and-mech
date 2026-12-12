@@ -1,0 +1,183 @@
+name: Staging RLS and API isolation
+
+# MANUAL ONLY, main branch only. Checks the STAGING Supabase project; never touches production.
+#  - rls: scripts/rls-check.sh over the Session pooler (SELECTs, plus writes inside a ROLLBACK)
+#  - api: scripts/api-isolation.sh (starts the backend locally against staging and tries cross-tenant access;
+#         it creates and removes one customer and one referral entry on staging)
+# Neither job seeds, updates or deletes seed data.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_ref:
+        description: 'Type the STAGING Supabase project ref (must match the staging URL host)'
+        required: true
+        type: string
+      run:
+        description: 'What to run'
+        required: true
+        default: rls
+        type: choice
+        options:
+          - rls
+          - api
+          - both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-env
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - name: Confirm the typed ref is the staging project
+        env:
+          STAGING_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          CONFIRM_REF: ${{ inputs.confirm_ref }}
+        run: |
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::run this workflow from main only"; exit 1; }
+          [ -n "$STAGING_URL" ] || { echo "::error::STAGING_SUPABASE_URL is not set"; exit 1; }
+          host=$(printf '%s' "$STAGING_URL" | sed -E 's#^https?://([^/]+).*#\1#')
+          [ "$host" = "${CONFIRM_REF}.supabase.co" ] || { echo "::error::confirm_ref does not match the staging URL host"; exit 1; }
+          echo "Target confirmed: ${CONFIRM_REF}"
+
+  rls:
+    needs: guard
+    if: ${{ inputs.run == 'rls' || inputs.run == 'both' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    env:
+      STAGING_REF: ${{ inputs.confirm_ref }}
+      TEST_DATABASE_URL: ${{ secrets.STAGING_DB_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check inputs and scripts
+        run: |
+          [ -n "$TEST_DATABASE_URL" ] || { echo "::error::secret STAGING_DB_URL is not set (Supabase > Connect > Session pooler, port 5432)"; exit 1; }
+          case "$TEST_DATABASE_URL" in *":6543/"*) echo "::error::use the Session pooler (port 5432), not the transaction pooler (6543)"; exit 1;; esac
+          case "$TEST_DATABASE_URL" in *"$STAGING_REF"*) ;; *) echo "::error::STAGING_DB_URL does not contain the confirmed project ref"; exit 1;; esac
+          [ -f scripts/rls-check.sh ] || { echo "::error::scripts/rls-check.sh missing"; exit 1; }
+          grep -q "string_agg(quote_ident(attname)" scripts/rls-check.sh || { echo "::error::scripts/rls-check.sh is an old version"; exit 1; }
+
+      - name: Make sure psql is available
+        run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+
+      - name: RLS check on staging
+        run: |
+          mkdir -p reports
+          bash scripts/rls-check.sh 2>&1 | tee reports/rls-staging-report.txt
+
+      - name: Gate - fail on FAIL / INCONCLUSIVE / BLOCKED / ABORT / NOT VERIFIED
+        run: |
+          fail=0
+          need() { grep -qF "$2" "$1" || { echo "::error::missing marker in $1: $2"; fail=1; }; }
+          bad()  { if grep -nE "$2" "$1"; then echo "::error::forbidden line(s) found in $1"; fail=1; fi; }
+          r=reports/rls-staging-report.txt
+          need $r "INFO | running against STAGING project"
+          for k in "structural:" "behavioural:" "referral parties:" "child tables:" "writes:" "child writes:"; do
+            need $r "SUMMARY | $k"
+          done
+          bad $r '^(FAIL|INCONCLUSIVE|NOT VERIFIED|BLOCKED|ABORT)'
+          bad $r '(fails?|inconclusive|rls_off)=[1-9]'
+          # tables without staging seed rows are VACUOUS here; the full-fixture proof is the fresh-DB CI (db-verify)
+          v=$(grep -c '^VACUOUS' $r || true)
+          [ "${v:-0}" -eq 0 ] || echo "::warning::${v} VACUOUS table checks on staging (no seed rows); covered by db-verify"
+          exit $fail
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Staging RLS check"
+            echo '```'
+            grep -h "^SUMMARY" reports/rls-staging-report.txt 2>/dev/null || echo "(no summary produced)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-rls-report
+          path: reports/
+          retention-days: 7
+
+  api:
+    needs: guard
+    if: ${{ inputs.run == 'api' || inputs.run == 'both' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    env:
+      STAGING_REF: ${{ inputs.confirm_ref }}
+      STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+      STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+      STAGING_JWT_SECRET: ${{ secrets.STAGING_JWT_SECRET }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check required secrets and scripts
+        run: |
+          missing=0
+          for v in STAGING_SUPABASE_URL STAGING_SUPABASE_ANON_KEY STAGING_SUPABASE_SERVICE_ROLE_KEY STAGING_JWT_SECRET; do
+            [ -n "${!v}" ] || { echo "::error::secret $v is not set"; missing=1; }
+          done
+          for f in scripts/api-isolation.sh scripts/make-test-env.sh apps/backend/scripts/api-isolation.ts; do
+            [ -f "$f" ] || { echo "::error::MISSING $f"; missing=1; }
+          done
+          exit $missing
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package (only if it has a build script)
+        run: npm run build --workspace=@me-and-mech/shared --if-present
+
+      - name: API isolation test against staging
+        run: |
+          mkdir -p reports
+          bash scripts/api-isolation.sh 2>&1 | tee reports/api-isolation-report.txt
+
+      - name: Warn about checks that proved nothing
+        if: always()
+        run: |
+          n=$(grep -c '^INCONCLUSIVE' reports/api-isolation-report.txt 2>/dev/null || true)
+          [ "${n:-0}" -eq 0 ] || echo "::warning::${n} INCONCLUSIVE API checks (nothing proven for those): review the report"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Staging API isolation"
+            echo '```'
+            grep -hE "^(SUMMARY|FAIL|INCONCLUSIVE|ABORT|ERROR)" reports/api-isolation-report.txt 2>/dev/null || echo "(no result lines)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-api-isolation-report
+          path: reports/
+          retention-days: 7
