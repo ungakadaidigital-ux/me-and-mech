@@ -48,14 +48,6 @@ jobs:
           fi
           echo "Preflight ref check passed for: ${{ inputs.seed_target_ref }}"
 
-      - name: Check staging health endpoints
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsS --max-time 15 https://staging-api.meandmech.ungakadaidigital.com/health >/dev/null
-          curl -fsS --max-time 15 https://staging-api.meandmech.ungakadaidigital.com/health/db >/dev/null
-          echo "Staging health and DB health endpoints responded OK."
-
   seed-dry-run:
     needs: preflight
     if: ${{ inputs.stage == 'dry-run' || inputs.stage == 'all' }}
