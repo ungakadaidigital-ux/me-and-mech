@@ -65,12 +65,29 @@ jobs:
         working-directory: apps/backend
         run: npx tsx scripts/seed.ts --dry-run
         env:
-          NODE_ENV: staging
+          NODE_ENV: test
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY || 'dummy-anon-key' }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/postgres' }}
+          MSG91_AUTH_KEY: dummy_msg91_key
+          MSG91_TEMPLATE_ID: dummy_template_id
+          JWT_SECRET: dry-run-dummy-jwt-secret-key-at-least-32-chars-long
+          WATI_API_ENDPOINT: https://example.com
+          WATI_API_KEY: dummy_wati_key
+          RAZORPAY_KEY_ID: rzp_test_dummy
+          RAZORPAY_KEY_SECRET: dummy_rzp_secret
+          RAZORPAY_WEBHOOK_SECRET: dummy_rzp_webhook
+          SARVAM_API_KEY: dummy_sarvam_key
+          OPENAI_API_KEY: dummy_openai_key
+          QSTASH_TOKEN: dummy_qstash_token
+          QSTASH_CURRENT_SIGNING_KEY: dummy_qstash_current
+          QSTASH_NEXT_SIGNING_KEY: dummy_qstash_next
+          FIREBASE_SERVICE_ACCOUNT_JSON: '{"type":"service_account"}'
+          ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           SEED_TARGET_REF: ${{ inputs.seed_target_ref }}
           SEED_CONFIRM: ${{ inputs.seed_confirm }}
           PRODUCTION_REF: ${{ vars.PRODUCTION_REF || '' }}
-          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
 
   seed-apply:
     needs: [preflight, seed-dry-run]
@@ -97,9 +114,26 @@ jobs:
         working-directory: apps/backend
         run: npx tsx scripts/seed.ts
         env:
-          NODE_ENV: staging
+          NODE_ENV: test
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY || 'dummy-anon-key' }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/postgres' }}
+          MSG91_AUTH_KEY: dummy_msg91_key
+          MSG91_TEMPLATE_ID: dummy_template_id
+          JWT_SECRET: dry-run-dummy-jwt-secret-key-at-least-32-chars-long
+          WATI_API_ENDPOINT: https://example.com
+          WATI_API_KEY: dummy_wati_key
+          RAZORPAY_KEY_ID: rzp_test_dummy
+          RAZORPAY_KEY_SECRET: dummy_rzp_secret
+          RAZORPAY_WEBHOOK_SECRET: dummy_rzp_webhook
+          SARVAM_API_KEY: dummy_sarvam_key
+          OPENAI_API_KEY: dummy_openai_key
+          QSTASH_TOKEN: dummy_qstash_token
+          QSTASH_CURRENT_SIGNING_KEY: dummy_qstash_current
+          QSTASH_NEXT_SIGNING_KEY: dummy_qstash_next
+          FIREBASE_SERVICE_ACCOUNT_JSON: '{"type":"service_account"}'
+          ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           SEED_TARGET_REF: ${{ inputs.seed_target_ref }}
           SEED_CONFIRM: ${{ inputs.seed_confirm }}
           PRODUCTION_REF: ${{ vars.PRODUCTION_REF || '' }}
-          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
