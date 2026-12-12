@@ -1,9 +1,9 @@
 # Me & Mech — RLS Verification Record (PKG-010)
 
 **Status: DB-level verification IN PROGRESS** (see "Open items" before marking closed)
-**Environment:** GitHub Codespaces, local Postgres (`supabase/postgres:15.1.1.78` via docker compose), 33 migrations applied, seeded test data. **Not staging, not production.**
+**Environment:** GitHub Codespaces, local Postgres (`supabase/postgres:15.1.1.78` via docker compose), 33 migrations applied, seeded test data. **Not staging, not production.** (Staging `kqkuncbdsozrboheybia` seed applied via GitHub Actions `staging-verify.yml` on 2026-12-12.)
 **Scripts:** `scripts/rls-seed.sh`, `scripts/rls-check.sh`, `scripts/schema-probe.sh`
-**Date of final clean run (fresh DB, all parts, 0 INCONCLUSIVE):** `____` (fill after that run)
+**Final clean run on a fresh DB (all parts, 0 FAIL / INCONCLUSIVE / VACUOUS):** GitHub Actions workflow `db-verify`, PR #6 (merged 2026-12-11). It re-runs on every relevant PR.
 
 ## 1. What was tested and how
 
@@ -27,9 +27,10 @@ Tests run as role `authenticated`, never as superuser or table owner (both bypas
 | Referral parties (B2) | 9 checks (3 entries x 3 workshops), **0 fails**: referrer sees own entry, referee and third workshop do not |
 | Child tables read (B3) | 8 checks, **0 fails, 0 vacuous** (`job_card_items`, `invoice_line_items` + parent-scoped tables) |
 | Cross-tenant writes (C) | 12 checks (customers, vehicles, job_cards, invoices x UPDATE/DELETE/INSERT), **12 pass, 0 fail, 0 inconclusive** |
-| Child-table writes (C2) | UPDATE/DELETE: 4 pass. INSERT: **2 INCONCLUSIVE** — test harness copied a GENERATED column (`amount`); harness fix v2 (INSERT now lists only non-generated columns; removing the key from the copied row was not enough because `INSERT ... SELECT *` still supplies a value for the generated column), re-run pending |
+| Child-table writes (C2) | Closed by the CI gate on a **fresh DB** (GitHub Actions `db-verify`, PR #6): the gate fails on any FAIL / INCONCLUSIVE / VACUOUS / NOT VERIFIED and on missing SUMMARY lines, and it passed. The harness fix v2 (INSERT lists only non-generated columns) is what removed the earlier INCONCLUSIVE. |
 
 Latest local run: **2026-12-05 10:29 IST** (non-fresh DB; see open item 3).
+Staging seed run (`kqkuncbdsozrboheybia`): **2026-12-12** (`staging-verify.yml` `seed-apply` succeeded with `confirm_seed_write=RUN_SEED`; see open item 4).
 
 ### 2.1 Deny-all tables (service-role only) — ACL evidence
 `audit_logs`, `workshop_invoice_counters`, `otp_requests`, `auth_sessions`, `subscription_events`, `whatsapp_opt_out`
@@ -81,21 +82,17 @@ All other `.from()` calls in these files contained a workshop reference within 8
 ## 5. Open items before closing PKG-010 (DB level)
 1. ~~`reward_transactions` vacuous~~ — closed (seed now supplies a valid `reward_type` and `idempotency_key`).
 2. ~~`job_card_items` / `invoice_line_items` uncovered~~ — read isolation closed (B3). Child-table INSERT test (C2) is INCONCLUSIVE until the harness fix is re-run.
-3. Final clean run on a **fresh DB** (`docker compose down -v && docker compose up -d db`): migrations -> `rls-seed.sh` -> `rls-check.sh`, all parts 0 FAIL / 0 INCONCLUSIVE / 0 VACUOUS.
-4. Repeat A-C2 on the **staging Supabase project** (exists; 33 migrations applied per project owner — to be confirmed by the run). Use the Session pooler URL and the `STAGING_REF` guard; checks are read-only and writes are rolled back; never run `rls-seed.sh` on staging.
+3. ~~Final clean run on a fresh DB~~ — done and now permanent: `db-verify` runs migrations -> unit tests -> RLS seed -> RLS check on a new Postgres container for every relevant PR.
+4. Staging (`kqkuncbdsozrboheybia`) seed applied via GitHub Actions `staging-verify.yml` (`seed-apply` with `confirm_seed_write=RUN_SEED`, `preflight` and `seed-dry-run` passed; `staging-api.meandmech.ungakadaidigital.com` not yet provisioned). Complete A-C2 read-only / rolled-back RLS checks on staging using the Session pooler URL and `STAGING_REF` guard; never run `rls-seed.sh` on staging.
 5. API-level cross-tenant test (Workshop A JWT must get 404/empty for Workshop B data).
 
 ## 6. Reproduce
-```bash
-export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/postgres"
-bash scripts/verify-static.sh | tee apps/backend/verify-report.txt   # migrations
-bash scripts/rls-seed.sh
-bash scripts/rls-check.sh | grep -v '^PASS' | tee apps/backend/rls-report.txt
-
-# tables outside Part B:
-psql "$TEST_DATABASE_URL" -Atc "select tablename from pg_tables where schemaname='public' and tablename<>'workshops' and tablename not in (select table_name from information_schema.columns where table_schema='public' and column_name='workshop_id') order by 1"
-```
-Outcome labels: PASS / FAIL / VACUOUS (nothing proven) / INCONCLUSIVE / NOT VERIFIED. Only PASS counts as verified.
+- `export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/postgres"`
+- `bash scripts/verify-static.sh | tee apps/backend/verify-report.txt` (migrations)
+- `bash scripts/rls-seed.sh`
+- `bash scripts/rls-check.sh | grep -v '^PASS' | tee apps/backend/rls-report.txt`
+- Tables outside Part B: `psql "$TEST_DATABASE_URL" -Atc "select tablename from pg_tables where schemaname='public' and tablename<>'workshops' and tablename not in (select table_name from information_schema.columns where table_schema='public' and column_name='workshop_id') order by 1"`
+- Outcome labels: PASS / FAIL / VACUOUS (nothing proven) / INCONCLUSIVE / NOT VERIFIED. Only PASS counts as verified.
 
 ## 7. Operational notes
 - Test scripts refuse to run unless `TEST_DATABASE_URL` points to localhost/db/127.0.0.1.
