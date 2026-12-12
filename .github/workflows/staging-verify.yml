@@ -1,0 +1,115 @@
+name: Staging Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: 'Stage to run: preflight | dry-run | seed | rls | api | all'
+        required: true
+        default: 'preflight'
+        type: choice
+        options:
+          - preflight
+          - dry-run
+          - seed
+          - rls
+          - api
+          - all
+      seed_target_ref:
+        description: 'Staging Supabase project ref'
+        required: true
+        type: string
+      seed_confirm:
+        description: 'Type exact staging project ref to confirm target'
+        required: true
+        type: string
+      confirm_seed_write:
+        description: 'To run real seed write, type RUN_SEED (otherwise dry-run/blocked)'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Validate target ref and confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${{ inputs.seed_target_ref }}" ] || [ "${{ inputs.seed_target_ref }}" != "${{ inputs.seed_confirm }}" ]; then
+            echo "ERROR: seed_target_ref and seed_confirm must match and be non-empty."
+            exit 1
+          fi
+          if [ -n "${{ vars.PRODUCTION_REF || '' }}" ] && [ "${{ inputs.seed_target_ref }}" = "${{ vars.PRODUCTION_REF }}" ]; then
+            echo "ERROR: Target ref matches PRODUCTION_REF. Aborting."
+            exit 1
+          fi
+          echo "Preflight ref check passed for: ${{ inputs.seed_target_ref }}"
+
+      - name: Check staging health endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 https://staging-api.meandmech.ungakadaidigital.com/health >/dev/null
+          curl -fsS --max-time 15 https://staging-api.meandmech.ungakadaidigital.com/health/db >/dev/null
+          echo "Staging health and DB health endpoints responded OK."
+
+  seed-dry-run:
+    needs: preflight
+    if: ${{ inputs.stage == 'dry-run' || inputs.stage == 'all' }}
+    runs-on: ubuntu-latest
+    environment: staging
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build --workspace=packages/shared
+      - run: npx tsx scripts/seed.ts --dry-run
+        env:
+          NODE_ENV: staging
+          SEED_TARGET_REF: ${{ inputs.seed_target_ref }}
+          SEED_CONFIRM: ${{ inputs.seed_confirm }}
+          PRODUCTION_REF: ${{ vars.PRODUCTION_REF || '' }}
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+
+  seed-apply:
+    needs: [preflight, seed-dry-run]
+    if: ${{ always() && !cancelled() && (inputs.stage == 'seed' || inputs.stage == 'all') && (needs.preflight.result == 'success') && (needs.seed-dry-run.result == 'success' || needs.seed-dry-run.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    environment: staging
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - name: Require explicit RUN_SEED confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.confirm_seed_write }}" != "RUN_SEED" ]; then
+            echo "ERROR: Real seed write blocked. Set confirm_seed_write=RUN_SEED to proceed."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build --workspace=packages/shared
+      - run: npx tsx scripts/seed.ts
+        env:
+          NODE_ENV: staging
+          SEED_TARGET_REF: ${{ inputs.seed_target_ref }}
+          SEED_CONFIRM: ${{ inputs.seed_confirm }}
+          PRODUCTION_REF: ${{ vars.PRODUCTION_REF || '' }}
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
