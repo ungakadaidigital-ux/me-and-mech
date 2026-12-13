@@ -99,3 +99,46 @@ All other `.from()` calls in these files contained a workshop reference within 8
 - Do not run `GRANT` statements on the local `supabase/postgres` image: they crashed the server (segfault) during testing. Use a fresh DB so Supabase default grants are intact.
 - `*-report.txt` outputs are gitignored; this file is the permanent record.
 - `api-isolation.sh` runs the backend with dummy values for everything except Supabase and the JWT secret (WhatsApp, Razorpay, Upstash/QStash, Firebase). No Redis/Upstash dependency string was found in `apps/backend/package.json` (2026-12-06), so rate limiting is presumably in-memory; if many API checks return 5xx/INCONCLUSIVE, check this first.
+- 
+## 9. Staging verification (2026-12-12)
+
+Environment: Supabase staging project `kqkuncbdsozrboheybia`; 33 migrations applied; seeded by the guarded,
+idempotent `apps/backend/scripts/seed.ts` through the `staging-verify` workflow (workflow_dispatch, `staging`
+environment). Workflow `staging-rls-api` was run from `main` with `confirm_ref` typed.
+
+### 9.1 RLS check on staging (run: rls)
+Report SHA-256: 3e6f505beafb2900bdb86be2fbf8e4f329926c68a4cce37c1a683e13354fc1cf
+- structural: tables=25 rls_off=0 deny_all=6
+- behavioural: checks=36 fails=0 vacuous=18
+- referral parties: checks=0 fails=0 inconclusive=0
+- child tables: checks=8 fails=0 vacuous=0
+- writes: pass=12 fail=0 inconclusive=0
+- child writes: pass=6 fail=0 inconclusive=0 vacuous=0
+Notes: the 18 vacuous checks are tables without rows on staging (the staging seed fills core tables only);
+full-fixture proof for those tables, the referral party checks and C/C2 on all tables is the fresh-DB
+`db-verify` workflow. Staging confirms the same policies behave identically with Supabase's real roles/grants.
+
+### 9.2 API isolation on staging (run: api)
+Report SHA-256: be8879f29c2b48e5e4e60c9280d147747596a41fc1023a28826b5198528d5ab5
+Result: pass=24 fail=0 inconclusive=5 info=1. No cross-tenant read or write succeeded.
+INCONCLUSIVE (nothing proven for these) and causes:
+1. vehicle list returned 400 — list route needs a filter; test updated to try candidates.
+2. invoice list returned 404 — no list route at /api/v1/invoices; test updated to try candidates.
+3. invoice send-whatsapp own=400 foreign=400 — cannot separate validation from authorization; diagnostics added.
+4. referral /apply returned 404 — probably NotFoundError('Referral code') (seeded code not "active"); diagnostics added.
+5. onboarding-proof token used as access token returned 500 — **finding F1** below.
+
+### 9.3 Findings
+- F1 (security, fix required): `verifyAccessToken` accepts an onboarding-proof token (valid HS256 signature, no
+  type/claims check); the request reaches authenticated routes with undefined userId/workshopId and fails with 500.
+  Fix: require no `type` claim, role=aud=authenticated, uuid sub/workshop_id, valid app_role; add unit tests.
+  The API test now treats any 5xx on token abuse as FAIL.
+- F2 (functional): `InvoiceService.getPdfUrl` does not regenerate a missing PDF (throws 500).
+- F3 (operational): `.catch(() => {})` on the referral success check hides failures; log them.
+- F4 (deployment): staging workflows need Node 22 for @supabase/supabase-js (native WebSocket); confirm the
+  Railway/Nixpacks Node version (`engines`, `.nvmrc`) before any deploy.
+
+### 9.4 Still open
+F1-F3 fixes; resolve the four inconclusive API checks and re-run (expected 0 inconclusive / 0 fail); confirm
+bucket `invoices` is private (`select id, public from storage.buckets`); review `deploy-staging.yml` /
+`deploy-production.yml` triggers. PKG-010 is closed at DB level; API level closes when 9.2 re-runs clean.
