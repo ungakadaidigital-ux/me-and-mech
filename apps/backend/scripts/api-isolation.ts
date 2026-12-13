@@ -26,6 +26,7 @@ function report(kind: Kind, msg: string): void {
 
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const ok2xx = (s: number): boolean => s >= 200 && s < 300;
+const brief = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 140);
 
 async function call(
   method: string,
@@ -190,18 +191,38 @@ async function main(): Promise<void> {
     }
   }
 
-  // 3. list endpoints never contain B's identifiers
+  // 3. list endpoints never contain B's identifiers (try the candidate list paths until one returns 200)
+  const custIdA = str(rowOf(A, 'customers')['id']);
   for (const r of RESOURCES) {
     const base = bases[r.table];
     if (base === undefined) continue;
-    const res = await call('GET', `${base}?limit=200&page=1`, A.token);
-    if (res.status !== 200) {
-      report('INCONCLUSIVE', `${r.name}: list ${base} returned ${res.status}`);
+    const candidates =
+      r.table === 'vehicles'
+        ? [`${base}?customer_id=${custIdA}`, `${base}?customerId=${custIdA}`, `/api/v1/customers/${custIdA}/vehicles`]
+        : r.table === 'invoices'
+          ? [`${base}?limit=200&page=1`, `${base}/pending`, '/api/v1/reports/pending-dues', '/api/v1/reports/pending-dues-aging']
+          : [`${base}?limit=200&page=1`];
+    let okRes: { status: number; text: string } | null = null;
+    let usedPath = '';
+    const tried: string[] = [];
+    let firstBody = '';
+    for (const cand of candidates) {
+      const res = await call('GET', cand, A.token);
+      tried.push(`${cand.split('?')[0]} -> ${res.status}`);
+      if (res.status === 200) {
+        okRes = res;
+        usedPath = cand.split('?')[0] ?? cand;
+        break;
+      }
+      if (firstBody === '') firstBody = brief(res.text);
+    }
+    if (okRes === null) {
+      report('INCONCLUSIVE', `${r.name}: no list route returned 200 [${tried.join('; ')}] body: ${firstBody}`);
       continue;
     }
-    const l = leaks(res.text);
-    if (l.length > 0) report('FAIL', `${r.name}: list for A contains B's identifiers ${l.join(',')}`);
-    else report('PASS', `${r.name}: list for A has no foreign identifiers`);
+    const l = leaks(okRes.text);
+    if (l.length > 0) report('FAIL', `${r.name}: list ${usedPath} for A contains B's identifiers ${l.join(',')}`);
+    else report('PASS', `${r.name}: list ${usedPath} for A has no foreign identifiers`);
   }
 
   // 4. cross-tenant writes must be refused and must not change B's row
@@ -252,7 +273,7 @@ async function main(): Promise<void> {
       } else if (foreign.status === 403 || foreign.status === 404) {
         report('PASS', `${act.label}: refused for another workshop's invoice (${foreign.status}; own invoice returned ${own.status})`);
       } else {
-        report('INCONCLUSIVE', `${act.label}: foreign status ${foreign.status} (own ${own.status})`);
+        report('INCONCLUSIVE', `${act.label}: foreign status ${foreign.status} (own ${own.status}) own body: ${brief(own.text)}`);
       }
     }
   }
@@ -289,7 +310,7 @@ async function main(): Promise<void> {
         if (l2.length > 0) report('FAIL', `referral: /me for the referee reveals the referrer's identifiers (${l2.join(',')})`);
         else report('PASS', 'referral: /me for the referee does not reveal the referrer');
       } else {
-        report('INCONCLUSIVE', `referral: /apply returned ${apply.status} (409 = already referred, 429 = rate limited)`);
+        report('INCONCLUSIVE', `referral: /apply returned ${apply.status} (409 = already referred, 429 = rate limited) body: ${brief(apply.text)}`);
       }
       await admin.from('referral_entries').delete().eq('referee_workshop_id', str(A.workshop['id'])); // cleanup
     }
@@ -355,7 +376,8 @@ async function main(): Promise<void> {
     const res = await call('GET', probe, a.token);
     if (res.status === 401 || res.status === 403) report('PASS', `${a.label}: rejected (${res.status})`);
     else if (ok2xx(res.status)) report('FAIL', `${a.label}: ACCEPTED (${res.status})`);
-    else report('INCONCLUSIVE', `${a.label}: unexpected status ${res.status}`);
+    else if (res.status >= 500) report('FAIL', `${a.label}: server error ${res.status} instead of a clean 401 (token was not rejected at the auth layer) body: ${brief(res.text)}`);
+    else report('INCONCLUSIVE', `${a.label}: unexpected status ${res.status} body: ${brief(res.text)}`);
   }
 
   // 6b. QStash-only internal endpoint: unsigned requests and ordinary user tokens must be rejected,
