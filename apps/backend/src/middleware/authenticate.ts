@@ -21,6 +21,25 @@ declare global {
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const APP_ROLES = ['OWNER', 'MECHANIC', 'VIEWER'] as const;
+
+/**
+ * An access token must carry a real identity. A token signed with the same secret for another purpose
+ * (for example the onboarding-proof token, which has a "type" claim and no workshop) is NOT an access token.
+ */
+function hasValidAccessClaims(payload: MeAndMechJwtPayload): boolean {
+  const claims = payload as unknown as Record<string, unknown>;
+  return (
+    claims['type'] === undefined &&
+    typeof payload.sub === 'string' &&
+    UUID_RE.test(payload.sub) &&
+    typeof payload.workshop_id === 'string' &&
+    UUID_RE.test(payload.workshop_id) &&
+    APP_ROLES.includes(payload.app_role)
+  );
+}
+
 /**
  * PKG-019 — JWT Auth Middleware.
  * Every route past this point can trust req.auth is populated and valid —
@@ -39,6 +58,10 @@ export function authenticate(req: Request, _res: Response, next: NextFunction) {
   try {
     payload = verifyAccessToken(token);
   } catch {
+    return next(new AppError(ErrorCode.AUTH_INSUFFICIENT_PERMISSION, 'Session expired or invalid — please login again', 401));
+  }
+
+  if (!hasValidAccessClaims(payload)) {
     return next(new AppError(ErrorCode.AUTH_INSUFFICIENT_PERMISSION, 'Session expired or invalid — please login again', 401));
   }
 
