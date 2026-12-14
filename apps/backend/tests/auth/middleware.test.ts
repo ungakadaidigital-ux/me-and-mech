@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Request, Response } from 'express';
 
+const TEST_USER_ID = '11111111-1111-4111-8111-111111111111';
+const TEST_WORKSHOP_ID = '22222222-2222-4222-8222-222222222222';
+
 function mockReqRes(overrides: Partial<Request> = {}) {
   const req = { headers: {}, ...overrides } as Request;
   const res = {} as Response;
@@ -25,8 +28,8 @@ describe('authenticate middleware', () => {
     const { authenticate } = await import('../../src/middleware/authenticate');
 
     const token = mintAccessToken({
-      userId: 'u1',
-      workshopId: 'w1',
+      userId: TEST_USER_ID,
+      workshopId: TEST_WORKSHOP_ID,
       appRole: 'OWNER',
       subscriptionStatus: 'active',
       trialEndsAt: null,
@@ -36,7 +39,7 @@ describe('authenticate middleware', () => {
     authenticate(req, res, next);
 
     expect(next).toHaveBeenCalledWith(); // no error argument
-    expect(req.auth?.workshopId).toBe('w1');
+    expect(req.auth?.workshopId).toBe(TEST_WORKSHOP_ID);
     expect(req.auth?.appRole).toBe('OWNER');
   });
 
