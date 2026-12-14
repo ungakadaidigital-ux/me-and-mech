@@ -142,3 +142,44 @@ INCONCLUSIVE (nothing proven for these) and causes:
 F1-F3 fixes; resolve the four inconclusive API checks and re-run (expected 0 inconclusive / 0 fail); confirm
 bucket `invoices` is private (`select id, public from storage.buckets`); review `deploy-staging.yml` /
 `deploy-production.yml` triggers. PKG-010 is closed at DB level; API level closes when 9.2 re-runs clean.
+## 9. Staging verification (2026-12-12; API re-run #4 verified)
+
+Environment: Supabase staging project `kqkuncbdsozrboheybia`; 33 migrations applied; seeded by the guarded,
+idempotent `apps/backend/scripts/seed.ts` through the `staging-verify` workflow (workflow_dispatch, `staging`
+environment). Workflow `staging-rls-api` was run from `main` with `confirm_ref` typed.
+
+### 9.1 RLS check on staging (run: rls)
+Report SHA-256: 3e6f505beafb2900bdb86be2fbf8e4f329926c68a4cce37c1a683e13354fc1cf
+- structural: tables=25 rls_off=0 deny_all=6
+- behavioural: checks=36 fails=0 vacuous=18
+- referral parties: checks=0 fails=0 inconclusive=0
+- child tables: checks=8 fails=0 vacuous=0
+- writes: pass=12 fail=0 inconclusive=0
+- child writes: pass=6 fail=0 inconclusive=0 vacuous=0
+Notes: the 18 vacuous checks are tables without rows on staging (the staging seed fills core tables only);
+full-fixture proof for those tables, the referral party checks and C/C2 on all tables is the fresh-DB
+`db-verify` workflow. Staging confirms the same policies behave identically with Supabase's real roles/grants.
+
+### 9.2 API isolation on staging (run: api)
+Initial baseline Report SHA-256: be8879f29c2b48e5e4e60c9280d147747596a41fc1023a28826b5198528d5ab5 (pass=24 fail=0 inconclusive=5 info=1)
+Latest run (#4 on `main`): pass=26 fail=0 inconclusive=3 info=1. No cross-tenant read or write succeeded,
+and the onboarding-proof token 500 failure is resolved (0 FAIL).
+Remaining INCONCLUSIVE checks and causes:
+1. invoice list route — no list route returned 200 (`/api/v1/invoices` -> 404).
+2. invoice send-whatsapp — `own=400` (`customer_phone is required`) and `foreign=400`.
+3. referral `/apply` — returned 404 (`Referral code not found`).
+
+### 9.3 Findings
+- F1 (security, resolved in auth/middleware & unit tests): onboarding-proof token abuse previously returned 500
+  due to missing token/claim validation; now rejected cleanly with 401 and `fail=0` in API run #4.
+- F2 (functional): `InvoiceService.getPdfUrl` does not regenerate a missing PDF (throws 500).
+- F3 (operational): `.catch(() => {})` on the referral success check hides failures; log them.
+- F4 (deployment): staging workflows need Node 22 for @supabase/supabase-js (native WebSocket); confirm the
+  Railway/Nixpacks Node version (`engines`, `.nvmrc`) before any deploy.
+
+### 9.4 Still open
+Resolve the 3 remaining inconclusive API checks and re-run (expected 0 inconclusive / 0 fail); confirm
+bucket `invoices` is private (`select id, public from storage.buckets`); review `deploy-staging.yml` /
+`deploy-production.yml` triggers. PKG-010 is closed at DB level; API level closes when the 3 remaining
+inconclusive checks are resolved.
+
