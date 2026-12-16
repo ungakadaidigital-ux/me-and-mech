@@ -102,7 +102,15 @@ export class ReferralService {
     } catch (err) {
       // Never let a referral-check failure block the job card creation
       // request that triggered it.
-      logger.error({ err: (err as Error).message, refereeWorkshopId }, 'Referral success check failed (non-blocking)');
+      logger.error(
+        {
+          err,
+          errMessage: err instanceof Error ? err.message : String(err),
+          errStack: err instanceof Error ? err.stack : undefined,
+          refereeWorkshopId,
+        },
+        'Referral success check failed (non-blocking)',
+      );
     }
   }
 }
