@@ -139,4 +139,5 @@ F5 (security/validation, resolved in error-handler.ts): malformed UUID ("not-a-u
 
 9.4 Still open
 
-All API isolation checks on staging passed with 0 fail and 0 inconclusive (pass=33, fail=0, inconclusive=0, info=3); PKG-010 is closed at both DB and API levels for staging verification. Remaining non-blocking items: address F2-F4 as planned; confirm bucket invoices is private (select id, public from storage.buckets); review deploy-staging.yml / deploy-production.yml triggers.
+All API isolation checks on staging passed with 0 fail and 0 inconclusive (pass=33, fail=0, inconclusive=0, info=3); PKG-010 is closed at both DB and API levels for staging verification. Bucket invoices is confirmed private (public = false). Remaining non-blocking items: address F2-F4 as planned; review deploy-staging.yml / deploy-production.yml triggers.
+
