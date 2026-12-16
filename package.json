@@ -17,14 +17,14 @@
   },
   "devDependencies": {
     "typescript": "5.9.3",
-        "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
     "eslint": "^8.57.0"
   },
-  "overrides":  {
+  "overrides": {
     "typescript": "5.9.3"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   }
 }
