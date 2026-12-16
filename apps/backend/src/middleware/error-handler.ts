@@ -13,12 +13,24 @@ export function asyncHandler(
   };
 }
 
-function getPgErrorCode(err: unknown): string | undefined {
-  if (!err || typeof err !== 'object') return undefined;
-  const record = err as { code?: unknown; cause?: { code?: unknown } };
-  if (typeof record.code === 'string') return record.code;
-  if (record.cause && typeof record.cause.code === 'string') return record.cause.code;
-  return undefined;
+function isInvalidUuidError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as {
+    code?: unknown;
+    message?: unknown;
+    cause?: { code?: unknown; message?: unknown };
+  };
+
+  if (record.code === '22P02' || record.cause?.code === '22P02') {
+    return true;
+  }
+
+  const msg =
+    (typeof record.message === 'string' ? record.message : '') +
+    ' ' +
+    (typeof record.cause?.message === 'string' ? record.cause.message : '');
+
+  return msg.toLowerCase().includes('invalid input syntax for type uuid');
 }
 
 /**
@@ -29,6 +41,18 @@ function getPgErrorCode(err: unknown): string | undefined {
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function errorHandler(err: unknown, req: Request, res: Response, next: NextFunction) {
+  if (isInvalidUuidError(err)) {
+    logger.warn({ path: req.path }, 'Invalid UUID syntax (22P02)');
+    const body: ApiError = {
+      success: false,
+      error: {
+        code: ErrorCode.VALIDATION_FAILED,
+        message: 'செல்லுபடியாகும் அடையாள எண் (UUID) உள்ளிடவும்',
+      },
+    };
+    return res.status(400).json(body);
+  }
+
   if (err instanceof AppError) {
     if (err.statusCode >= 500) {
       logger.error({ err, code: err.code, path: req.path }, 'Operational 5xx error');
@@ -41,18 +65,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
       error: { code: err.code, message: err.message, details: err.details },
     };
     return res.status(err.statusCode).json(body);
-  }
-
-  if (getPgErrorCode(err) === '22P02') {
-    logger.warn({ path: req.path }, 'Invalid UUID syntax (22P02)');
-    const body: ApiError = {
-      success: false,
-      error: {
-        code: ErrorCode.VALIDATION_FAILED,
-        message: 'செல்லுபடியாகும் அடையாள எண் (UUID) உள்ளிடவும்',
-      },
-    };
-    return res.status(400).json(body);
   }
 
   // Unexpected error — never leaked to the client, always reported.
