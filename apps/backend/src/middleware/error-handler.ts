@@ -13,6 +13,14 @@ export function asyncHandler(
   };
 }
 
+function getPgErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const record = err as { code?: unknown; cause?: { code?: unknown } };
+  if (typeof record.code === 'string') return record.code;
+  if (record.cause && typeof record.cause.code === 'string') return record.cause.code;
+  return undefined;
+}
+
 /**
  * Final error-handling middleware. Must be registered LAST, after
  * Sentry.Handlers.errorHandler() in the middleware chain — see PKG-047 for
@@ -33,6 +41,18 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
       error: { code: err.code, message: err.message, details: err.details },
     };
     return res.status(err.statusCode).json(body);
+  }
+
+  if (getPgErrorCode(err) === '22P02') {
+    logger.warn({ path: req.path }, 'Invalid UUID syntax (22P02)');
+    const body: ApiError = {
+      success: false,
+      error: {
+        code: ErrorCode.VALIDATION_FAILED,
+        message: 'செல்லுபடியாகும் அடையாள எண் (UUID) உள்ளிடவும்',
+      },
+    };
+    return res.status(400).json(body);
   }
 
   // Unexpected error — never leaked to the client, always reported.
