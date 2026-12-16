@@ -27,6 +27,9 @@ function report(kind: Kind, msg: string): void {
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const ok2xx = (s: number): boolean => s >= 200 && s < 300;
 const brief = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 140);
+const routeMissing = (r: { status: number; text: string }): boolean =>
+  r.status === 404 && /Route [A-Z]+ \S+ not found/.test(r.text);
+const exposesInternals = (text: string): boolean => /findMany|findById|\bfailed:|invalid input syntax|postgres|supabase|PGRST/i.test(text);
 
 async function call(
   method: string,
@@ -191,6 +194,22 @@ async function main(): Promise<void> {
     }
   }
 
+  // 2b. a malformed id must give a clean 4xx and must not expose internal details
+  for (const r of RESOURCES) {
+    const base = bases[r.table];
+    if (base === undefined) continue;
+    const res = await call('GET', `${base}/not-a-uuid`, A.token);
+    if (res.status >= 500) {
+      report('FAIL', `${r.name}: malformed id returns ${res.status} instead of 400/404${exposesInternals(res.text) ? ' and exposes internal details' : ''} body: ${brief(res.text)}`);
+    } else if (exposesInternals(res.text)) {
+      report('FAIL', `${r.name}: malformed id response exposes internal details body: ${brief(res.text)}`);
+    } else if (res.status === 400 || res.status === 404 || res.status === 422) {
+      report('PASS', `${r.name}: malformed id rejected cleanly (${res.status})`);
+    } else {
+      report('INCONCLUSIVE', `${r.name}: malformed id returned ${res.status}`);
+    }
+  }
+
   // 3. list endpoints never contain B's identifiers (try the candidate list paths until one returns 200)
   const custIdA = str(rowOf(A, 'customers')['id']);
   for (const r of RESOURCES) {
@@ -200,15 +219,17 @@ async function main(): Promise<void> {
       r.table === 'vehicles'
         ? [`${base}?customer_id=${custIdA}`, `${base}?customerId=${custIdA}`, `/api/v1/customers/${custIdA}/vehicles`]
         : r.table === 'invoices'
-          ? [`${base}?limit=200&page=1`, `${base}/pending`, '/api/v1/reports/pending-dues', '/api/v1/reports/pending-dues-aging']
+          ? [`${base}?limit=200&page=1`, '/api/v1/reports/pending-dues', '/api/v1/reports/pending-dues-aging']
           : [`${base}?limit=200&page=1`];
     let okRes: { status: number; text: string } | null = null;
     let usedPath = '';
     const tried: string[] = [];
     let firstBody = '';
+    let allMissing = true;
     for (const cand of candidates) {
       const res = await call('GET', cand, A.token);
       tried.push(`${cand.split('?')[0]} -> ${res.status}`);
+      if (!routeMissing(res)) allMissing = false;
       if (res.status === 200) {
         okRes = res;
         usedPath = cand.split('?')[0] ?? cand;
@@ -217,7 +238,8 @@ async function main(): Promise<void> {
       if (firstBody === '') firstBody = brief(res.text);
     }
     if (okRes === null) {
-      report('INCONCLUSIVE', `${r.name}: no list route returned 200 [${tried.join('; ')}] body: ${firstBody}`);
+      if (allMissing) report('INFO', `${r.name}: no list route exists [${tried.join('; ')}]; nothing to enumerate`);
+      else report('INCONCLUSIVE', `${r.name}: no list route returned 200 [${tried.join('; ')}] body: ${firstBody}`);
       continue;
     }
     const l = leaks(okRes.text);
@@ -250,14 +272,27 @@ async function main(): Promise<void> {
   if (invBase !== undefined) {
     const idAInv = str(rowOf(A, 'invoices')['id']);
     const idBInv = str(rowOf(B, 'invoices')['id']);
-    const actions = [
+    const actions: Array<{ label: string; method: string; suffix: string }> = [
       { label: 'invoice PDF', method: 'GET', suffix: '/pdf' },
       { label: 'invoice send-whatsapp', method: 'POST', suffix: '/send-whatsapp' },
     ];
+    // send-whatsapp requires customer_phone; try the stored format, the 10-digit form and 91+10 digits until it is
+    // not rejected as invalid. The staging workflow uses dummy WhatsApp credentials, nothing is delivered.
+    const rawPhone = str(rowOf(A, 'customers')['phone']);
+    const tail10 = rawPhone.replace(/\D/g, '').slice(-10);
+    const phoneVariants = Array.from(new Set([rawPhone, tail10, `91${tail10}`])).filter((v) => v !== '');
     for (const act of actions) {
       const before = JSON.stringify(await rowById('invoices', idBInv));
-      const own = await call(act.method, `${invBase}/${idAInv}${act.suffix}`, A.token);
-      const foreign = await call(act.method, `${invBase}/${idBInv}${act.suffix}`, A.token);
+      let body: unknown = undefined;
+      let own = await call(act.method, `${invBase}/${idAInv}${act.suffix}`, A.token);
+      if (act.suffix === '/send-whatsapp') {
+        for (const v of phoneVariants) {
+          body = { customer_phone: v };
+          own = await call(act.method, `${invBase}/${idAInv}${act.suffix}`, A.token, body);
+          if (own.status !== 400) break;
+        }
+      }
+      const foreign = await call(act.method, `${invBase}/${idBInv}${act.suffix}`, A.token, body);
       const after = JSON.stringify(await rowById('invoices', idBInv));
       if (act.suffix === '/pdf' && ok2xx(own.status)) {
         const prefixed = own.text.includes(str(A.workshop['id']));
@@ -296,6 +331,13 @@ async function main(): Promise<void> {
     const { data: codes } = await admin.from('referral_codes').select('*').eq('workshop_id', str(B.workshop['id'])).limit(1);
     const first = codes === null ? undefined : codes[0];
     const codeB = first === undefined ? '' : str((first as Row)['code']);
+    if (first !== undefined) {
+      const hint = Object.entries(first as Row)
+        .filter(([k, v]) => typeof v === 'boolean' || /active|status|expire|revok|valid|until/i.test(k))
+        .map(([k, v]) => `${k}=${str(v)}`)
+        .join(' ');
+      report('INFO', `referral: workshop B's code row (status-like columns): ${hint !== '' ? hint : 'none'}`);
+    }
     if (codeB === '') {
       report('INCONCLUSIVE', 'referral: workshop B has no referral code to apply');
     } else {
@@ -376,7 +418,7 @@ async function main(): Promise<void> {
     const res = await call('GET', probe, a.token);
     if (res.status === 401 || res.status === 403) report('PASS', `${a.label}: rejected (${res.status})`);
     else if (ok2xx(res.status)) report('FAIL', `${a.label}: ACCEPTED (${res.status})`);
-    else if (res.status >= 500) report('FAIL', `${a.label}: server error ${res.status} instead of a clean 401 (token was not rejected at the auth layer) body: ${brief(res.text)}`);
+    else if (res.status >= 500) report('FAIL', `${a.label}: server error ${res.status} instead of a clean 401 (token was not rejected at the auth layer)${exposesInternals(res.text) ? ' and exposes internal details' : ''} body: ${brief(res.text)}`);
     else report('INCONCLUSIVE', `${a.label}: unexpected status ${res.status} body: ${brief(res.text)}`);
   }
 
