@@ -139,5 +139,4 @@ F5 (security/validation, resolved in error-handler.ts): malformed UUID ("not-a-u
 
 9.4 Still open
 
-All API isolation checks on staging passed with 0 fail and 0 inconclusive (pass=33, fail=0, inconclusive=0, info=3); PKG-010 is closed at both DB and API levels for staging verification. Bucket invoices is confirmed private (public = false). Remaining non-blocking items: address F2-F4 as planned; review deploy-staging.yml / deploy-production.yml triggers.
-
+All API isolation checks on staging passed with 0 fail and 0 inconclusive (pass=33, fail=0, inconclusive=0, info=3); PKG-010 is closed at both DB and API levels for staging verification. Bucket invoices is confirmed private (public = false), and both deploy-staging.yml and deploy-production.yml workflows were reviewed and updated to node-version '22' with manual workflow_dispatch controls verified. Remaining non-blocking items: address F2-F4 (including Railway/Nixpacks Node 22 alignment) as planned, and verify GitHub production environment protection rules.
