@@ -6,6 +6,11 @@ import { VehicleService } from '../../src/modules/vehicle/vehicle.service';
 import { JobCardService } from '../../src/modules/job-card/job-card.service';
 import { InvoiceService } from '../../src/modules/invoice/invoice.service';
 
+vi.mock('../../src/modules/pdf/pdf-storage', () => ({
+  uploadInvoicePdf: vi.fn(async () => 'test.pdf'),
+  getSignedInvoicePdfUrl: vi.fn(async () => 'https://example.com/test.pdf'),
+}));
+
 /**
  * PKG-029 — Core Module Integration Tests.
  * Exercises the complete operational flow against the fake in-memory
@@ -191,4 +196,3 @@ describe('Core module integration — full service flow', () => {
     expect(new Set(invoiceNumbers).size).toBe(3); // no collisions
   });
 });
-vi.mock('../../src/modulespdf/pdf-storage', () => ({ uploadInvoicePdf: async () => 'test.pdf', getSignedInvoicePdfUrl: async () => 'url'}));
