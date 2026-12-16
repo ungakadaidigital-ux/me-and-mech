@@ -100,7 +100,7 @@ All other `.from()` calls in these files contained a workshop reference within 8
 - `*-report.txt` outputs are gitignored; this file is the permanent record.
 - `api-isolation.sh` runs the backend with dummy values for everything except Supabase and the JWT secret (WhatsApp, Razorpay, Upstash/QStash, Firebase). No Redis/Upstash dependency string was found in `apps/backend/package.json` (2026-12-06), so rate limiting is presumably in-memory; if many API checks return 5xx/INCONCLUSIVE, check this first.
 - 
-9. Staging verification (latest run after error-handler.ts 22P02 fix)
+9. Staging verification (pass=33, fail=0, inconclusive=0 on run: api)
 
 Environment: Supabase staging project kqkuncbdsozrboheybia; 33 migrations applied; seeded by the guarded, idempotent apps/backend/scripts/seed.ts through the staging-verify workflow (workflow_dispatch, staging environment). Workflow staging-rls-api was run from main with confirm_ref typed.
 
@@ -122,10 +122,8 @@ child writes: pass=6 fail=0 inconclusive=0 vacuous=0 Notes: the 18 vacuous check
 
 9.2 API isolation on staging (run: api)
 
-Latest run on main (after error-handler.ts 22P02 / invalid UUID fix): pass=31 fail=0 inconclusive=1 info=3.
-Resolved checks: onboarding-proof token abuse (401, fail=0), malformed UUIDs on customer/vehicle/job card/invoice (400 via error-handler.ts, fail=0), invoice list (handled via job-cards), and invoice send-whatsapp.
-Remaining INCONCLUSIVE check (1):
-- referral /apply — returned 404 ("Referral code not found").
+Latest run on main: pass=33 fail=0 inconclusive=0 info=3.
+Resolved checks: onboarding-proof token abuse (401, fail=0), malformed UUIDs on customer/vehicle/job card/invoice (400 via error-handler.ts 22P02 check, fail=0), invoice list (handled via job-cards), invoice send-whatsapp, and referral /apply (after setting workshop B referral code MM-PCZAE to is_active = true).
 
 9.3 Findings
 
@@ -141,6 +139,4 @@ F5 (security/validation, resolved in error-handler.ts): malformed UUID ("not-a-u
 
 9.4 Still open
 
-Resolve the 1 remaining INCONCLUSIVE API check (referral /apply 404 in referral_codes / seed.ts / api-isolation.ts) and re-run (expected 0 fail / 0 inconclusive); address F2-F4 as planned; confirm bucket invoices is private (select id, public from storage.buckets); review deploy-staging.yml / deploy-production.yml triggers. PKG-010 is closed at DB level; API level closes when the 1 remaining inconclusive check is resolved.
-
-  
+All API isolation checks on staging passed with 0 fail and 0 inconclusive (pass=33, fail=0, inconclusive=0, info=3); PKG-010 is closed at both DB and API levels for staging verification. Remaining non-blocking items: address F2-F4 as planned; confirm bucket invoices is private (select id, public from storage.buckets); review deploy-staging.yml / deploy-production.yml triggers.
