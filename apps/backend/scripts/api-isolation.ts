@@ -447,6 +447,61 @@ async function main(): Promise<void> {
     }
   }
 
+  // 8. subscription states (locked rule: a read_only workshop cannot create, but can always collect payment).
+  //    The guard reads the token's subscription_status claim, so no data has to change: guarded routes get an EMPTY
+  //    body (a missing guard ends in a 400, never in a created record) and the payment route is called on a random
+  //    id (a wrongly guarded payment route would show 402; the correct answer is 404).
+  const tokenFor = (status: string): string =>
+    mintAccessToken({
+      userId: str(A.user['id']),
+      workshopId: str(A.workshop['id']),
+      appRole: 'OWNER',
+      subscriptionStatus: status,
+      trialEndsAt: null,
+    });
+  const jobsB = bases['job_cards'];
+  const custB = bases['customers'];
+  const vehB = bases['vehicles'];
+  const invB = bases['invoices'];
+  const jobIdA = str(rowOf(A, 'job_cards')['id']);
+  const invIdA = str(rowOf(A, 'invoices')['id']);
+  const lockedActions: Array<{ label: string; path: string }> = [];
+  if (jobsB !== undefined) {
+    lockedActions.push({ label: 'create job card', path: jobsB });
+    lockedActions.push({ label: 'generate invoice', path: `${jobsB}/${jobIdA}/invoice` });
+  }
+  if (custB !== undefined) lockedActions.push({ label: 'add customer', path: custB });
+  if (vehB !== undefined) lockedActions.push({ label: 'add vehicle', path: vehB });
+  if (invB !== undefined) lockedActions.push({ label: 'send invoice by WhatsApp', path: `${invB}/${invIdA}/send-whatsapp` });
+
+  const blockedStates = ['read_only', 'expired', 'churned'];
+  for (const st of blockedStates) {
+    const t = tokenFor(st);
+    for (const act of lockedActions) {
+      const res = await call('POST', act.path, t, {});
+      if (res.status === 402) report('PASS', `${st}: "${act.label}" is blocked (402)`);
+      else if (ok2xx(res.status)) report('FAIL', `${st}: "${act.label}" was ACCEPTED (${res.status}); the subscription guard is missing`);
+      else report('INCONCLUSIVE', `${st}: "${act.label}" returned ${res.status} (validation or lookup may run before the guard, or the guard is missing) body: ${brief(res.text)}`);
+    }
+    if (invB !== undefined) {
+      const pay = await call('POST', `${invB}/00000000-0000-4000-8000-000000000000/mark-paid`, t);
+      if (pay.status === 402) report('FAIL', `${st}: mark-paid is BLOCKED (402); collecting payment must never be gated`);
+      else report('PASS', `${st}: mark-paid is not blocked by the subscription guard (${pay.status})`);
+    }
+    if (jobsB !== undefined) {
+      const read = await call('GET', `${jobsB}/${jobIdA}`, t);
+      if (read.status === 200) report('PASS', `${st}: reading existing records still works (200)`);
+      else report('FAIL', `${st}: reading an existing job card returned ${read.status}; read-only must keep reads open`);
+    }
+  }
+  if (jobsB !== undefined) {
+    for (const st of ['trial', 'active', 'grace']) {
+      const res = await call('POST', jobsB, tokenFor(st), {});
+      if (res.status === 402) report('FAIL', `${st}: "create job card" is blocked (402); this status must keep full access`);
+      else report('PASS', `${st}: "create job card" reaches validation, not the guard (${res.status})`);
+    }
+  }
+
   // 7. informational: token whose sub is A's user but whose workshop_id claim says B
   const idBCust = str(rowOf(B, 'customers')['id']);
   if (custBase !== undefined) {
