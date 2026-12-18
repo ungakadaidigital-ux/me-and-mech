@@ -111,7 +111,7 @@ function autoValue(table: string, col: string, p: Prop): unknown {
   if (p.enum !== undefined && p.enum.length > 0) return p.enum[0];
   const f = p.format ?? '';
   if (p.type === 'integer' || p.type === 'number') return 100;
-  if (p.type === 'boolean') return false;
+  if (p.type === 'boolean') return /active|enabled|valid/i.test(col);
   if (p.type === 'object' || f.includes('json')) return {};
   if (p.type === 'array') return [];
   if (f.startsWith('timestamp')) return new Date().toISOString();
@@ -193,7 +193,7 @@ async function ensureReferralCode(sb: SupabaseClient, workshopId: string): Promi
   bucket.created += 1;
   if (DRY_RUN) return;
   for (let attempt = 1; attempt <= 5; attempt += 1) {
-    const row = completeRow('referral_codes', { workshop_id: workshopId, code: generateReferralCodeCandidate() });
+    const row = completeRow('referral_codes', { workshop_id: workshopId, code: generateReferralCodeCandidate(), is_active: true });
     const { error } = await sb.from('referral_codes').insert(row);
     if (error === null) return;
     if (error.code !== '23505') fail('insert referral_codes', error); // only a duplicate code is retried
