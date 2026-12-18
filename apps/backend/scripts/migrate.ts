@@ -26,7 +26,7 @@ function run(cmd: string) {
 
 try {
   if (isDryRun) {
-    run('supabase db diff --linked');
+    run('supabase db push --dry-run');
   } else {
     run('supabase db push');
   }
