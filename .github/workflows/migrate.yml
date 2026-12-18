@@ -1,0 +1,58 @@
+name: Migrate (staging)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "dry-run | baseline | push"
+        required: true
+        default: dry-run
+      confirm:
+        description: "baseline-க்கு BASELINE, push-க்கு PUSH என்று தட்டச்சு செய்யவும்"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    environment: staging
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Check confirm
+        run: |
+          A="${{ inputs.action }}"; C="${{ inputs.confirm }}"
+          if [ "$A" = "baseline" ] && [ "$C" != "BASELINE" ]; then echo "confirm=BASELINE தேவை"; exit 1; fi
+          if [ "$A" = "push" ] && [ "$C" != "PUSH" ]; then echo "confirm=PUSH தேவை"; exit 1; fi
+      - name: Migration state
+        working-directory: apps/backend
+        env:
+          DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: supabase migration list --db-url "$DB_URL"
+      - name: Dry run
+        if: inputs.action == 'dry-run'
+        working-directory: apps/backend
+        env:
+          DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: supabase db push --dry-run --db-url "$DB_URL"
+      - name: Baseline (history table-ல் மட்டும் பதிவு, schema மாறாது)
+        if: inputs.action == 'baseline'
+        working-directory: apps/backend
+        env:
+          DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: |
+          V=$(ls supabase/migrations/*.sql | xargs -n1 basename | sed 's/_.*//' | tr '\n' ' ')
+          echo "versions: $V"
+          supabase migration repair --status applied $V --db-url "$DB_URL"
+          supabase migration list --db-url "$DB_URL"
+      - name: Push
+        if: inputs.action == 'push'
+        working-directory: apps/backend
+        env:
+          DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: supabase db push --db-url "$DB_URL"
