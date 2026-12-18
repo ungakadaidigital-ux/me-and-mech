@@ -34,6 +34,7 @@ jobCardRouter.patch(
   '/jobs/:id/status',
   authenticate,
   attachRepositories,
+  subscriptionGuard,
   authorize('job_card:write'),
   validate(updateJobCardStatusSchema),
   asyncHandler(updateJobCardStatus),
@@ -43,6 +44,7 @@ jobCardRouter.post(
   '/jobs/:id/items',
   authenticate,
   attachRepositories,
+  subscriptionGuard,
   authorize('job_card:write'),
   validate(addJobCardItemSchema),
   asyncHandler(addJobCardItem),
@@ -52,6 +54,7 @@ jobCardRouter.delete(
   '/jobs/:id/items/:itemId',
   authenticate,
   attachRepositories,
+  subscriptionGuard,
   authorize('job_card:write'),
   asyncHandler(removeJobCardItem),
 );
