@@ -50,141 +50,166 @@ export class InvoiceService {
    * allow a client to PATCH status directly to 'invoiced'.
    */
   async generateFromJobCard(workshopId: string, jobCardId: string) {
-    const jobCard = await this.repos.jobCards.findByIdOrThrow(jobCardId, workshopId, 'Job card');
-
-    if (jobCard.status !== 'in_progress') {
-      throw new ValidationError(
-        `Cannot generate an invoice from a job card in status "${jobCard.status}" — it must be "in_progress"`,
-      );
-    }
-
-    const existingInvoice = await this.repos.invoices.findByJobCard(jobCardId);
-    if (existingInvoice) {
-      throw new ValidationError('An invoice already exists for this job card', { invoiceId: existingInvoice.id });
-    }
-
-    const items = await this.repos.jobCards.findItems(jobCardId);
-    if (items.length === 0) {
-      throw new ValidationError('Cannot generate an invoice for a job card with no items');
-    }
-
-    const workshop = await this.repos.workshops.findByIdOrThrow(workshopId);
-    const year = new Date().getFullYear();
-
-    const admin = this.adminClient;
-    const { data: invoiceNumber, error: numberError } = await admin.rpc('next_invoice_number', {
-      p_workshop_id: workshopId,
-      p_prefix: workshop.invoicePrefix,
-      p_year: year,
-    });
-    if (numberError) {
-      throw new AppError(ErrorCode.INTERNAL, `Invoice numbering failed: ${numberError.message}`, 500);
-    }
-
-    const invoice = await this.repos.invoices.create({
-      workshop_id: workshopId,
-      job_card_id: jobCardId,
-      invoice_number: invoiceNumber as string,
-      payment_status: 'PENDING', // explicit — DB default (migration 007) exists as a backstop, not the source of truth
-    });
-
-    for (const item of items) {
-      await this.repos.invoices.addLineItem({
-        invoice_id: invoice.id,
-        description: item.description,
-        quantity: item.quantity,
-        rate: item.rate,
-      });
-    }
-
-    // Direct repository call, deliberately bypassing JobCardService's
-    // route-level state machine — see class comment above.
-    await this.repos.jobCards.update(jobCardId, workshopId, { status: 'invoiced' });
-
-    // PKG-046 — generate and store the PDF. Failure here does NOT roll
-    // back the invoice (the invoice record + line items are the source
-    // of truth; the PDF is a derived artifact that can be regenerated on
-    // demand via getPdfUrl() if this step fails) — logged, not thrown.
-    try {
-      const customer = await this.repos.customers.findById(jobCard.customerId, workshopId);
-      const vehicle = await this.repos.vehicles.findById(jobCard.vehicleId, workshopId);
-      const lineItems = await this.adminClient
-        .from('invoice_line_items')
-        .select('*')
-        .eq('invoice_id', invoice.id);
-
-      const pdfBuffer = await generateInvoicePdf({
-        workshop,
-        invoice,
-        lineItems: (lineItems.data ?? []) as any,
-        customerName: customer?.name ?? '',
-        customerPhone: customer?.phone ?? '',
-        vehicleNumber: vehicle?.vehicleNumber ?? '',
-      });
-      const storagePath = await uploadInvoicePdf(workshopId, invoice.id, pdfBuffer);
-      await this.repos.invoices.update(invoice.id, workshopId, { pdf_url: storagePath });
-    } catch (err) {
-      logger.error({ err: (err as Error).message, invoiceId: invoice.id }, 'Invoice PDF generation failed (non-fatal, invoice still created)');
-    }
-
-    captureEvent(workshopId, 'invoice_generated', { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber });
-
-    return invoice;
+  const jobCard = await this.repos.jobCards.findByIdOrThrow(jobCardId, workshopId, 'Job card');
+  
+  if (jobCard.status !== 'in_progress') {
+  throw new ValidationError(
+  `Cannot generate an invoice from a job card in status "${jobCard.status}" — it must be "in_progress"`,
+  );
   }
-
-  /** Returns a fresh 1hr signed URL for the invoice PDF, regenerating the
-   * PDF first if it was never successfully created (see the try/catch
-   * above — PDF generation is best-effort at creation time). */
-  async getPdfUrl(workshopId: string, invoiceId: string): Promise<string> {
-    const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
-    if (!invoice.pdfUrl) {
-      throw new AppError(ErrorCode.INTERNAL, 'Invoice PDF was not generated — contact support', 500);
-    }
-    return getSignedInvoicePdfUrl(invoice.pdfUrl);
+  
+  const existingInvoice = await this.repos.invoices.findByJobCard(jobCardId);
+  if (existingInvoice) {
+  throw new ValidationError('An invoice already exists for this job card', { invoiceId: existingInvoice.id });
   }
-
+  
+  const items = await this.repos.jobCards.findItems(jobCardId);
+  if (items.length === 0) {
+  throw new ValidationError('Cannot generate an invoice for a job card with no items');
+  }
+  
+  const workshop = await this.repos.workshops.findByIdOrThrow(workshopId);
+  const year = new Date().getFullYear();
+  
+  const admin = this.adminClient;
+  const { data: invoiceNumber, error: numberError } = await admin.rpc('next_invoice_number', {
+  p_workshop_id: workshopId,
+  p_prefix: workshop.invoicePrefix,
+  p_year: year,
+  });
+  if (numberError) {
+  throw new AppError(ErrorCode.INTERNAL, `Invoice numbering failed: ${numberError.message}`, 500);
+  }
+  
+  const invoice = await this.repos.invoices.create({
+  workshop_id: workshopId,
+  job_card_id: jobCardId,
+  invoice_number: invoiceNumber as string,
+  payment_status: 'PENDING', // explicit — DB default (migration 007) exists as a backstop, not the source of truth
+  });
+  
+  for (const item of items) {
+  await this.repos.invoices.addLineItem({
+  invoice_id: invoice.id,
+  description: item.description,
+  quantity: item.quantity,
+  rate: item.rate,
+  });
+  }
+  
+  // Direct repository call, deliberately bypassing JobCardService's
+  // route-level state machine — see class comment above.
+  await this.repos.jobCards.update(jobCardId, workshopId, { status: 'invoiced' });
+  
+  // PKG-046 — generate and store the PDF. Failure here does NOT roll
+  // back the invoice (the invoice record + line items are the source
+  // of truth; the PDF is a derived artifact that is regenerated on
+  // demand by getPdfUrl() if this step fails) — logged, not thrown.
+  try {
+  await this.generateAndStorePdf(workshopId, invoice.id);
+  } catch (err) {
+  logger.error({ err: (err as Error).message, invoiceId: invoice.id }, 'Invoice PDF generation failed (non-fatal, invoice still created)');
+  }
+  
+  captureEvent(workshopId, 'invoice_generated', { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber });
+  
+  return invoice;
+  }
+  
   /**
-   * Marking an invoice PAID must NEVER be gated by subscriptionGuard,
-   * under any subscription status — this is the one write path that's
-   * always available, even to a read_only workshop. Enforced by NOT
-   * attaching subscriptionGuard to this route (invoice.routes.ts), not by
-   * anything in this method — flagging it here too since it's easy to
-   * "fix" by someone who didn't read the routes file.
-   */
-  async markPaid(workshopId: string, invoiceId: string) {
+  * Builds the invoice PDF from the stored records, uploads it and records the storage path.
+  * Throws on any failure; callers decide whether that is fatal. Every record is loaded with the
+  * caller's workshopId, so this can be called from creation and from getPdfUrl() alike.
+  */
+  private async generateAndStorePdf(workshopId: string, invoiceId: string): Promise<string> {
     const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
-    if (invoice.paymentStatus === 'PAID') {
-      return invoice; // idempotent — marking an already-PAID invoice PAID again is a no-op, not an error
-    }
-    const updated = await this.repos.invoices.markPaid(invoiceId, workshopId);
-    await this.repos.jobCards.update(invoice.jobCardId, workshopId, { status: 'paid' });
-    captureEvent(workshopId, 'invoice_paid', { invoiceId });
-    return updated;
-  }
-
-  /**
-   * "WhatsApp invoice delivery" is explicitly on the locked list of actions
-   * blocked for a read_only workshop — subscriptionGuard is attached at
-   * the route layer (invoice.routes.ts), not checked here.
-   */
-  async sendWhatsApp(workshopId: string, invoiceId: string, customerPhone: string, notificationService: NotificationService) {
-    const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
+    const jobCard = await this.repos.jobCards.findByIdOrThrow(invoice.jobCardId, workshopId, 'Job card');
     const workshop = await this.repos.workshops.findByIdOrThrow(workshopId);
-
-    const result = await notificationService.queueWhatsApp({
+    const customer = await this.repos.customers.findById(jobCard.customerId, workshopId);
+    const vehicle = await this.repos.vehicles.findById(jobCard.vehicleId, workshopId);
+    
+    const lineItems = await this.adminClient.from('invoice_line_items').select('*').eq('invoice_id', invoice.id);
+    if (lineItems.error) {
+    // never build a PDF from a failed read: it would silently come out with no line items
+    throw new AppError(ErrorCode.INTERNAL, `Invoice line items could not be read: ${lineItems.error.message}`, 500);
+    }
+    
+    const pdfBuffer = await generateInvoicePdf({
+    workshop,
+    invoice,
+    lineItems: (lineItems.data ?? []) as any,
+    customerName: customer?.name ?? '',
+    customerPhone: customer?.phone ?? '',
+    vehicleNumber: vehicle?.vehicleNumber ?? '',
+    });
+    const storagePath = await uploadInvoicePdf(workshopId, invoice.id, pdfBuffer);
+    await this.repos.invoices.update(invoice.id, workshopId, { pdf_url: storagePath });
+    return storagePath;
+    }
+    
+    /** Returns a fresh 1hr signed URL for the invoice PDF, regenerating the
+    * PDF first if it was never successfully created (see generateFromJobCard —
+    * PDF generation is best-effort at creation time). */
+    async getPdfUrl(workshopId: string, invoiceId: string): Promise<string> {
+      const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
+      let storagePath = invoice.pdfUrl;
+      if (!storagePath) {
+      try {
+      storagePath = await this.generateAndStorePdf(workshopId, invoiceId);
+      } catch (err) {
+      logger.error({ err: (err as Error).message, invoiceId }, 'Invoice PDF regeneration failed');
+      throw new AppError(ErrorCode.INTERNAL, 'Invoice PDF could not be generated right now — please try again', 503);
+      }
+      }
+      return getSignedInvoicePdfUrl(storagePath);
+      }
+      
+      /**
+      * Marking an invoice PAID must NEVER be gated by subscriptionGuard,
+      * under any subscription status — this is the one write path that's
+      * always available, even to a read_only workshop. Enforced by NOT
+      * attaching subscriptionGuard to this route (invoice.routes.ts), not by
+      * anything in this method — flagging it here too since it's easy to
+      * "fix" by someone who didn't read the routes file.
+      */
+      async markPaid(workshopId: string, invoiceId: string) {
+      const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
+      if (invoice.paymentStatus === 'PAID') {
+      // Idempotent — but still let the job card follow the invoice: if an earlier call marked the
+      // invoice PAID and then failed before updating the job card, this retry repairs it. (The app
+      // derives pending dues from job cards, so a stale job card would show a paid bill as unpaid.)
+      await this.repos.jobCards.update(invoice.jobCardId, workshopId, { status: 'paid' });
+      return invoice;
+      }
+      const updated = await this.repos.invoices.markPaid(invoiceId, workshopId);
+      await this.repos.jobCards.update(invoice.jobCardId, workshopId, { status: 'paid' });
+      captureEvent(workshopId, 'invoice_paid', { invoiceId });
+      return updated;
+      }
+      
+      /**
+      * "WhatsApp invoice delivery" is explicitly on the locked list of actions
+      * blocked for a read_only workshop — subscriptionGuard is attached at
+      * the route layer (invoice.routes.ts), not checked here.
+      */
+      async sendWhatsApp(workshopId: string, invoiceId: string, customerPhone: string, notificationService: NotificationService) {
+      const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
+      const workshop = await this.repos.workshops.findByIdOrThrow(workshopId);
+      
+      const result = await notificationService.queueWhatsApp({
       workshopId,
       phone: customerPhone,
       templateId: WATI_TEMPLATES.INVOICE_DELIVERY,
       variables: [
-        { key: 'shop_name', value: workshop.shopName },
-        { key: 'invoice_number', value: invoice.invoiceNumber },
+      { key: 'shop_name', value: workshop.shopName },
+      { key: 'invoice_number', value: invoice.invoiceNumber },
       ],
-    });
-
-    if (result.sent) {
+      });
+      
+      if (result.sent) {
       await this.repos.invoices.update(invoiceId, workshopId, { whatsapp_sent: true, sent_at: new Date().toISOString() });
-    }
-
-    return result;
-  }
-}
+      }
+      
+      return result;
+      }
+      }
