@@ -111,6 +111,10 @@ jobs:
       - name: RLS check
         run: bash scripts/rls-check.sh 2>&1 | tee reports/rls-report.txt
 
+      - name: Subscription guard audit (informational, does not fail the build yet)
+        continue-on-error: true
+        run: bash scripts/guard-audit.sh 2>&1 | tee reports/guard-audit-report.txt
+
       - name: Gate - fail on any FAIL / INCONCLUSIVE / VACUOUS / NOT VERIFIED
         run: |
           fail=0
@@ -140,6 +144,10 @@ jobs:
             echo "### RLS check results"
             echo '```'
             grep -h "^SUMMARY" reports/rls-report.txt 2>/dev/null || echo "(no summary produced)"
+            echo '```'
+            echo "### Subscription guard audit"
+            echo '```'
+            grep -hE "MISSING_GUARD|FORBIDDEN_GUARD|NOT_FOUND|^SUMMARY \| routes" reports/guard-audit-report.txt 2>/dev/null || echo "(no findings or no report)"
             echo '```'
             echo "### Verify results"
             echo '```'
