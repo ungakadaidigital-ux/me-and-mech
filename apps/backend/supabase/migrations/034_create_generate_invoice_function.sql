@@ -1,0 +1,63 @@
+-- 034: invoice உருவாக்கம் ஒரே transaction (F6)
+create or replace function public.generate_invoice_from_job_card(
+  p_workshop_id uuid,
+  p_job_card_id uuid
+) returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_status text;
+  v_prefix text;
+  v_existing uuid;
+  v_number text;
+  v_invoice_id uuid;
+begin
+  select status::text into v_status
+    from job_cards
+   where id = p_job_card_id and workshop_id = p_workshop_id
+   for update;
+  if not found then
+    raise exception 'JOB_CARD_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  if v_status <> 'in_progress' then
+    raise exception 'JOB_CARD_BAD_STATUS' using errcode = 'P0001', detail = v_status;
+  end if;
+
+  select id into v_existing from invoices where job_card_id = p_job_card_id;
+  if v_existing is not null then
+    raise exception 'INVOICE_EXISTS' using errcode = 'P0001', detail = v_existing::text;
+  end if;
+
+  if not exists (select 1 from job_card_items where job_card_id = p_job_card_id) then
+    raise exception 'NO_ITEMS' using errcode = 'P0001';
+  end if;
+
+  select invoice_prefix into v_prefix from workshops where id = p_workshop_id;
+
+  v_number := next_invoice_number(
+    p_workshop_id := p_workshop_id,
+    p_prefix := v_prefix,
+    p_year := extract(year from (now() at time zone 'Asia/Kolkata'))::int
+  );
+
+  insert into invoices (workshop_id, job_card_id, invoice_number)
+  values (p_workshop_id, p_job_card_id, v_number)
+  returning id into v_invoice_id;
+
+  insert into invoice_line_items (invoice_id, description, quantity, rate)
+  select v_invoice_id, description, quantity, rate
+    from job_card_items
+   where job_card_id = p_job_card_id;
+
+  update job_cards set status = 'invoiced'
+   where id = p_job_card_id and workshop_id = p_workshop_id;
+
+  return v_invoice_id;
+end;
+$$;
+
+revoke all on function public.generate_invoice_from_job_card(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.generate_invoice_from_job_card(uuid, uuid) to service_role;
