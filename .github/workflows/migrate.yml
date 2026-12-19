@@ -48,7 +48,7 @@ jobs:
         run: |
           V=$(ls supabase/migrations/*.sql | xargs -n1 basename | sed 's/_.*//' | tr '\n' ' ')
           echo "versions: $V"
-          supabase migration repair --status applied $V --db-url "$DB_URL"
+          supabase migration repair --status applied $V --db-url "$DB_URL" --yes
           supabase migration list --db-url "$DB_URL"
       - name: Push
         if: inputs.action == 'push'
