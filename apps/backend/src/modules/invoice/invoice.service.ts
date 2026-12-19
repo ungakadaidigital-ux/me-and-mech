@@ -9,6 +9,7 @@ import { generateInvoicePdf } from '../pdf/invoice-pdf';
 import { uploadInvoicePdf, getSignedInvoicePdfUrl } from '../pdf/pdf-storage';
 import { logger } from '../../lib/logger';
 import { captureEvent } from '../../lib/posthog';
+import { checkInvoiceWhatsAppLimits, normaliseIndianMobile } from './invoice-whatsapp-limits';
 
 /**
  * PKG-028 — Invoice Management Module.
@@ -165,24 +166,45 @@ export class InvoiceService {
       * blocked for a read_only workshop — subscriptionGuard is attached at
       * the route layer (invoice.routes.ts), not checked here.
       */
-      async sendWhatsApp(workshopId: string, invoiceId: string, customerPhone: string, notificationService: NotificationService) {
-      const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
-      const workshop = await this.repos.workshops.findByIdOrThrow(workshopId);
-      
-      const result = await notificationService.queueWhatsApp({
+        async sendWhatsApp(workshopId: string, invoiceId: string, notificationService: NotificationService) {
+    const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
+    const jobCard = await this.repos.jobCards.findByIdOrThrow(invoice.jobCardId, workshopId, 'Job card');
+    const customer = await this.repos.customers.findById(jobCard.customerId, workshopId);
+    const phone = normaliseIndianMobile(customer?.phone);
+    if (!phone) {
+      throw new ValidationError('Customer has no valid mobile number — update the customer record and try again');
+    }
+    const workshop = await this.repos.workshops.findByIdOrThrow(workshopId);
+
+    // amount = sum of line items, computed server-side (invoices has no total column)
+    const lineItems = await this.adminClient.from('invoice_line_items').select('amount').eq('invoice_id', invoice.id);
+    if (lineItems.error) {
+      throw new AppError(ErrorCode.INTERNAL, `Invoice line items could not be read: ${lineItems.error.message}`, 500);
+    }
+    const total = (lineItems.data ?? []).reduce((sum, r) => sum + Number((r as { amount: unknown }).amount ?? 0), 0);
+    const amount = Number.isInteger(total) ? String(total) : total.toFixed(2);
+
+    const limitReason = await checkInvoiceWhatsAppLimits(this.adminClient, { workshopId, invoiceId: invoice.id, phone });
+    if (limitReason) {
+      logger.warn({ workshopId, invoiceId: invoice.id, limitReason }, 'Invoice WhatsApp send blocked by limit');
+      return { sent: false, reason: limitReason };
+    }
+
+    const result = await notificationService.queueWhatsApp({
       workshopId,
-      phone: customerPhone,
+      phone,
       templateId: WATI_TEMPLATES.INVOICE_DELIVERY,
       variables: [
-      { key: 'shop_name', value: workshop.shopName },
-      { key: 'invoice_number', value: invoice.invoiceNumber },
+        { key: 'shop_name', value: workshop.shopName },
+        { key: 'invoice_number', value: invoice.invoiceNumber },
+        { key: 'amount', value: amount },
       ],
-      });
-      
-      if (result.sent) {
+      metadata: { invoice_id: invoice.id },
+      skipSameDayDedup: true,
+    });
+    if (result.sent) {
       await this.repos.invoices.update(invoiceId, workshopId, { whatsapp_sent: true, sent_at: new Date().toISOString() });
-      }
-      
-      return result;
-      }
-      }
+    }
+    return result;
+  }
+}
