@@ -16,14 +16,16 @@ vi.mock('../../src/modules/pdf/pdf-storage', () => ({
  * Exercises the complete operational flow against the fake in-memory
  * client (see fake-supabase-client.ts for what this does and does not
  * verify). InvoiceService reaches for the real admin client internally for
- * the invoice-numbering RPC — we substitute a fake admin client via the
- * module below so the same next_invoice_number logic (migration 028) runs
- * against fake storage instead of a real database.
+ * the invoice-numbering / atomic RPC — we substitute a fake admin client via
+ * setupFakeAdmin so migration 028 & 034 flows work against fake storage.
  */
 
 const WORKSHOP_ID = 'workshop-1';
 
-function setupFakeAdmin(fakeDb: FakeSupabaseClient) {
+function setupFakeAdmin(
+  fakeDb: FakeSupabaseClient,
+  repos: ReturnType<typeof createRepositories>,
+) {
   // Mirrors migration 028's next_invoice_number function.
   const counters = new Map<string, number>();
   fakeDb.registerRpc('next_invoice_number', (args) => {
@@ -31,6 +33,53 @@ function setupFakeAdmin(fakeDb: FakeSupabaseClient) {
     const next = (counters.get(key) ?? 0) + 1;
     counters.set(key, next);
     return `${args.p_prefix}-${args.p_year}-${String(next).padStart(3, '0')}`;
+  });
+
+  // Mirrors migration 034's generate_invoice_from_job_card RPC for fake DB tests.
+  fakeDb.registerRpc('generate_invoice_from_job_card', async (args) => {
+    const workshopId = args.p_workshop_id as string;
+    const jobCardId = args.p_job_card_id as string;
+
+    const jobCard = await repos.jobCards.findByIdOrThrow(jobCardId, workshopId, 'Job card');
+    if (jobCard.status !== 'in_progress') {
+      throw new Error('JOB_CARD_BAD_STATUS');
+    }
+
+    const existingInvoice = await repos.invoices.findByJobCard(jobCardId);
+    if (existingInvoice) {
+      throw new Error('INVOICE_EXISTS');
+    }
+
+    const items = await repos.jobCards.findItems(jobCardId);
+    if (items.length === 0) {
+      throw new Error('NO_ITEMS');
+    }
+
+    const workshop = await repos.workshops.findByIdOrThrow(workshopId);
+    const year = new Date().getFullYear();
+    const key = `${workshopId}:${year}`;
+    const next = (counters.get(key) ?? 0) + 1;
+    counters.set(key, next);
+    const invoiceNumber = `${workshop.invoicePrefix}-${year}-${String(next).padStart(3, '0')}`;
+
+    const invoice = await repos.invoices.create({
+      workshop_id: workshopId,
+      job_card_id: jobCardId,
+      invoice_number: invoiceNumber,
+      payment_status: 'PENDING',
+    });
+
+    for (const item of items) {
+      await repos.invoices.addLineItem({
+        invoice_id: invoice.id,
+        description: item.description,
+        quantity: item.quantity,
+        rate: item.rate,
+      });
+    }
+
+    await repos.jobCards.update(jobCardId, workshopId, { status: 'invoiced' });
+    return invoice.id;
   });
 }
 
@@ -44,7 +93,8 @@ describe('Core module integration — full service flow', () => {
 
   beforeEach(() => {
     db = new FakeSupabaseClient();
-    setupFakeAdmin(db);
+    repos = createRepositories(db as any);
+    setupFakeAdmin(db, repos);
 
     db.seed('workshops', [
       {
@@ -58,7 +108,6 @@ describe('Core module integration — full service flow', () => {
       },
     ]);
 
-    repos = createRepositories(db as any);
     customerService = new CustomerService(repos);
     vehicleService = new VehicleService(repos);
     jobCardService = new JobCardService(repos);
@@ -66,19 +115,16 @@ describe('Core module integration — full service flow', () => {
   });
 
   it('runs the complete flow: customer → vehicle → job card → invoice → payment', async () => {
-    // 1. Create customer with Indian mobile
     const customer = await customerService.create(WORKSHOP_ID, {
       name: 'ராஜேஷ்',
       phone: '9000000001',
     });
     expect(customer.phone).toBe('+919000000001');
 
-    // Duplicate phone → ConflictError
     await expect(customerService.create(WORKSHOP_ID, { name: 'Someone Else', phone: '9000000001' })).rejects.toMatchObject({
       statusCode: 409,
     });
 
-    // 2. Add vehicle with TN plate → verify normalization
     const vehicle = await vehicleService.create(WORKSHOP_ID, {
       customer_id: customer.id,
       vehicle_number: 'tn 37 ab 1234',
@@ -87,7 +133,6 @@ describe('Core module integration — full service flow', () => {
     });
     expect(vehicle.vehicleNumber).toBe('TN37AB1234');
 
-    // 3. Create job card (status: draft)
     const jobCard = await jobCardService.create(WORKSHOP_ID, {
       customer_id: customer.id,
       vehicle_id: vehicle.id,
@@ -97,16 +142,13 @@ describe('Core module integration — full service flow', () => {
     expect(jobCard.status).toBe('draft');
     expect(jobCard.items).toHaveLength(1);
 
-    // 4. Valid transition: draft → in_progress
     const inProgress = await jobCardService.updateStatus(WORKSHOP_ID, jobCard.id, 'in_progress');
     expect(inProgress.status).toBe('in_progress');
 
-    // 5. Invalid transition blocked: in_progress → draft
     await expect(jobCardService.updateStatus(WORKSHOP_ID, jobCard.id, 'draft' as any)).rejects.toMatchObject({
       statusCode: 400,
     });
 
-    // 6. Add another service item
     await jobCardService.addItem(WORKSHOP_ID, jobCard.id, {
       item_type: 'part',
       description: 'Brake pad',
@@ -114,7 +156,6 @@ describe('Core module integration — full service flow', () => {
       rate: '250',
     });
 
-    // 7. Generate invoice — verify invoice number format and job card transition
     const invoice = await invoiceService.generateFromJobCard(WORKSHOP_ID, jobCard.id);
     expect(invoice.invoiceNumber).toMatch(/^TW-\d{4}-\d{3}$/);
     expect(invoice.paymentStatus).toBe('PENDING');
@@ -122,22 +163,18 @@ describe('Core module integration — full service flow', () => {
     const jobCardAfterInvoice = await jobCardService.getById(WORKSHOP_ID, jobCard.id);
     expect(jobCardAfterInvoice.status).toBe('invoiced');
 
-    // 8. Cannot generate a second invoice for the same job card
     await expect(invoiceService.generateFromJobCard(WORKSHOP_ID, jobCard.id)).rejects.toMatchObject({ statusCode: 400 });
 
-    // 9. Cannot add items to an already-invoiced job card
     await expect(
       jobCardService.addItem(WORKSHOP_ID, jobCard.id, { item_type: 'part', description: 'Late add', quantity: 1, rate: '10' }),
     ).rejects.toMatchObject({ statusCode: 400 });
 
-    // 10. Mark invoice PAID
     const paidInvoice = await invoiceService.markPaid(WORKSHOP_ID, invoice.id);
     expect(paidInvoice.paymentStatus).toBe('PAID');
 
     const jobCardAfterPayment = await jobCardService.getById(WORKSHOP_ID, jobCard.id);
     expect(jobCardAfterPayment.status).toBe('paid');
 
-    // 11. Marking PAID again is idempotent, not an error
     const paidAgain = await invoiceService.markPaid(WORKSHOP_ID, invoice.id);
     expect(paidAgain.paymentStatus).toBe('PAID');
   });
@@ -193,6 +230,6 @@ describe('Core module integration — full service flow', () => {
       expect.stringMatching(/-002$/),
       expect.stringMatching(/-003$/),
     ]);
-    expect(new Set(invoiceNumbers).size).toBe(3); // no collisions
+    expect(new Set(invoiceNumbers).size).toBe(3);
   });
 });
