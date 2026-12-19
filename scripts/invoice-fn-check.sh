@@ -15,8 +15,11 @@ do $$
 declare
   fn text := 'public.generate_invoice_from_job_card(uuid,uuid)';
   ws_a uuid; ws_b uuid; jc_a uuid; jc_bad uuid; ws_bad uuid; jc_ok uuid; ws_ok uuid;
-  v_inv uuid; n int; c2 int; st text; msg text;
-  cnt_before int; cnt_after int; yr int := extract(year from (now() at time zone 'Asia/Kolkata'))::int;
+  v_inv uuid; msg text; stage text;
+  fixture boolean := false;
+  n_it int; n_li int; st_call text; st_before text; st_after text;
+  inv_before int; inv_after int; cnt_before int; cnt_after int;
+  yr int := extract(year from (now() at time zone 'Asia/Kolkata'))::int;
 begin
   -- 1. grants
   if has_function_privilege('anon', fn, 'execute') or has_function_privilege('authenticated', fn, 'execute') then
@@ -62,7 +65,7 @@ begin
     else raise notice 'RESULT|FAIL|bad-status: %', msg; end if;
   end if;
 
-  -- 4. positive + second call refused + full rollback incl. counter
+  -- 4. positive path (fixture inside rolled-back subtransaction if needed)
   select jc.id, jc.workshop_id into jc_ok, ws_ok
     from job_cards jc
    where jc.status::text = 'in_progress'
@@ -70,16 +73,33 @@ begin
      and not exists (select 1 from invoices v where v.job_card_id = jc.id)
    limit 1;
   if jc_ok is null then
-    raise notice 'RESULT|INCONCLUSIVE|positive: தகுதியான job card இல்லை';
+    fixture := true;
+    select jc.id, jc.workshop_id into jc_ok, ws_ok
+      from job_cards jc
+     where exists (select 1 from job_card_items i where i.job_card_id = jc.id)
+       and exists (select 1 from invoices v where v.job_card_id = jc.id)
+     limit 1;
+  end if;
+
+  if jc_ok is null then
+    raise notice 'RESULT|INCONCLUSIVE|positive: items உள்ள job card இல்லை';
   else
+    select status::text into st_before from job_cards where id = jc_ok;
+    select count(*) into inv_before from invoices where job_card_id = jc_ok;
     select coalesce(max(last_number), -1) into cnt_before
       from workshop_invoice_counters where workshop_id = ws_ok and year = yr;
-    msg := null;
+    msg := null; stage := 'fixture';
     begin
+      if fixture then
+        delete from invoice_line_items where invoice_id in (select id from invoices where job_card_id = jc_ok);
+        delete from invoices where job_card_id = jc_ok;
+        update job_cards set status = 'in_progress' where id = jc_ok;
+      end if;
+      stage := 'call';
       v_inv := public.generate_invoice_from_job_card(ws_ok, jc_ok);
-      select count(*) into n from invoice_line_items where invoice_id = v_inv;
-      select count(*) into c2 from job_card_items where job_card_id = jc_ok;
-      select status::text into st from job_cards where id = jc_ok;
+      select count(*) into n_li from invoice_line_items where invoice_id = v_inv;
+      select count(*) into n_it from job_card_items where job_card_id = jc_ok;
+      select status::text into st_call from job_cards where id = jc_ok;
       msg := 'ok';
       begin
         perform public.generate_invoice_from_job_card(ws_ok, jc_ok);
@@ -89,18 +109,29 @@ begin
       end;
       raise exception 'ROLLBACK_MARK';
     exception when others then
-      if msg is null then msg := 'ERROR ' || sqlerrm; end if;
+      if msg is null then msg := stage || ' ERROR ' || sqlerrm; end if;
     end;
-    if n = c2 and st = 'invoiced' and msg = 'second=JOB_CARD_BAD_STATUS' then
-      raise notice 'RESULT|PASS|positive (items=%/% status=% second refused)', n, c2, st;
+
+    if msg like 'fixture ERROR%' then
+      raise notice 'RESULT|INCONCLUSIVE|positive: fixture தயாரிக்க முடியவில்லை (%)', msg;
+    elsif n_li = n_it and n_it > 0 and st_call = 'invoiced' and msg = 'second=JOB_CARD_BAD_STATUS' then
+      raise notice 'RESULT|PASS|positive (fixture=% items=%/% status=% second refused)', fixture, n_li, n_it, st_call;
     else
-      raise notice 'RESULT|FAIL|positive: items=%/% status=% %', n, c2, st, msg;
+      raise notice 'RESULT|FAIL|positive: fixture=% items=%/% status=% %', fixture, n_li, n_it, st_call, msg;
     end if;
-    select count(*) into n from invoices where job_card_id = jc_ok;
-    select coalesce(max(last_number), -1) into cnt_after
-      from workshop_invoice_counters where workshop_id = ws_ok and year = yr;
-    if n = 0 and cnt_after = cnt_before then raise notice 'RESULT|PASS|rollback incl. invoice counter';
-    else raise notice 'RESULT|FAIL|rollback: invoices=% counter % -> %', n, cnt_before, cnt_after; end if;
+
+    if msg not like 'fixture ERROR%' then
+      select status::text into st_after from job_cards where id = jc_ok;
+      select count(*) into inv_after from invoices where job_card_id = jc_ok;
+      select coalesce(max(last_number), -1) into cnt_after
+        from workshop_invoice_counters where workshop_id = ws_ok and year = yr;
+      if st_after = st_before and inv_after = inv_before and cnt_after = cnt_before then
+        raise notice 'RESULT|PASS|rollback complete (status, invoices, counter unchanged)';
+      else
+        raise notice 'RESULT|FAIL|rollback: status % -> %, invoices % -> %, counter % -> %',
+          st_before, st_after, inv_before, inv_after, cnt_before, cnt_after;
+      end if;
+    end if;
   end if;
 end $$;
 SQL
@@ -108,4 +139,4 @@ RC=$?
 cat "$REPORT"
 P=$(grep -c 'RESULT|PASS' "$REPORT"); F=$(grep -c 'RESULT|FAIL' "$REPORT"); I=$(grep -c 'RESULT|INCONCLUSIVE' "$REPORT")
 echo "SUMMARY | pass=$P fail=$F inconclusive=$I psql_rc=$RC"
-[ "$RC" -eq 0 ] && [ "$F" -eq 0 ]
+[ "$RC" -eq 0 ] && [ "$F" -eq 0 ] && [ "$I" -eq 0 ]
