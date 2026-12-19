@@ -9,6 +9,14 @@ export interface QueueWhatsAppParams {
   phone: string;
   templateId: string;
   variables: Array<{ key: string; value: string }>;
+  /** Extra data stored in notification_log.metadata (e.g. { invoice_id }). */
+  metadata?: Record<string, unknown>;
+  /**
+   * Transactional sends (invoice delivery) are throttled by their own per-invoice /
+   * per-workshop limits, so the same-day (phone, template) dedup is skipped.
+   * Opt-out and the TRAI 24h cap still apply.
+   */
+  skipSameDayDedup?: boolean;
 }
 
 /**
@@ -35,7 +43,7 @@ export class NotificationService {
       return { sent: false, reason: 'opted_out' };
     }
 
-    if (await this.repo.wasSentToday(params.phone, params.templateId)) {
+    if (!params.skipSameDayDedup && (await this.repo.wasSentToday(params.phone, params.templateId))) {
       return { sent: false, reason: 'dedup_layer3_already_sent_today' };
     }
 
@@ -53,7 +61,7 @@ export class NotificationService {
       phone: params.phone,
       status: result.success ? 'sent' : 'failed',
       watiMsgId: result.watiMessageId,
-      metadata: { variables: params.variables },
+      metadata: { variables: params.variables, ...(params.metadata ?? {}) },
     });
 
     return { sent: result.success };
