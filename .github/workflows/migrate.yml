@@ -39,7 +39,7 @@ jobs:
         working-directory: apps/backend
         env:
           DB_URL: ${{ secrets.STAGING_DB_URL }}
-        run: supabase db push --dry-run --db-url "$DB_URL"
+        supabase db push --yes --db-url "$DB_URL"
       - name: Baseline (history table-ல் மட்டும் பதிவு, schema மாறாது)
         if: inputs.action == 'baseline'
         working-directory: apps/backend
