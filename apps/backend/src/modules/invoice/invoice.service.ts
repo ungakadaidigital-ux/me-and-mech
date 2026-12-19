@@ -49,78 +49,51 @@ export class InvoiceService {
    * layer's state machine (job-card.service.ts) intentionally does not
    * allow a client to PATCH status directly to 'invoiced'.
    */
-  async generateFromJobCard(workshopId: string, jobCardId: string) {
-  const jobCard = await this.repos.jobCards.findByIdOrThrow(jobCardId, workshopId, 'Job card');
-  
-  if (jobCard.status !== 'in_progress') {
-  throw new ValidationError(
-  `Cannot generate an invoice from a job card in status "${jobCard.status}" — it must be "in_progress"`,
-  );
+    async generateFromJobCard(workshopId: string, jobCardId: string) {
+    const jobCard = await this.repos.jobCards.findByIdOrThrow(jobCardId, workshopId, 'Job card');
+    if (jobCard.status !== 'in_progress') {
+      throw new ValidationError(
+        `Cannot generate an invoice from a job card in status "${jobCard.status}" — it must be "in_progress"`,
+      );
+    }
+    const existingInvoice = await this.repos.invoices.findByJobCard(jobCardId);
+    if (existingInvoice) {
+      throw new ValidationError('An invoice already exists for this job card', { invoiceId: existingInvoice.id });
+    }
+    const items = await this.repos.jobCards.findItems(jobCardId);
+    if (items.length === 0) {
+      throw new ValidationError('Cannot generate an invoice for a job card with no items');
+    }
+    // Atomic: number + invoice + line items + job card status in ONE DB transaction (migration 034).
+    const { data: invoiceId, error: rpcError } = await this.adminClient.rpc('generate_invoice_from_job_card', {
+      p_workshop_id: workshopId,
+      p_job_card_id: jobCardId,
+    });
+    if (rpcError) {
+      const msg = rpcError.message ?? '';
+      if (msg.includes('INVOICE_EXISTS')) {
+        throw new ValidationError('An invoice already exists for this job card', { invoiceId: rpcError.details });
+      }
+      if (msg.includes('JOB_CARD_BAD_STATUS')) {
+        throw new ValidationError(
+          `Cannot generate an invoice from a job card in status "${rpcError.details}" — it must be "in_progress"`,
+        );
+      }
+      if (msg.includes('NO_ITEMS')) {
+        throw new ValidationError('Cannot generate an invoice for a job card with no items');
+      }
+      logger.error({ err: msg, jobCardId }, 'Atomic invoice creation failed');
+      throw new AppError(ErrorCode.INTERNAL, 'Invoice could not be created — please try again', 500);
+    }
+    const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId as string, workshopId, 'Invoice');
+    try {
+      await this.generateAndStorePdf(workshopId, invoice.id);
+    } catch (err) {
+      logger.error({ err: (err as Error).message, invoiceId: invoice.id }, 'Invoice PDF generation failed (non-fatal, invoice still created)');
+    }
+    captureEvent(workshopId, 'invoice_generated', { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber });
+    return invoice;
   }
-  
-  const existingInvoice = await this.repos.invoices.findByJobCard(jobCardId);
-  if (existingInvoice) {
-  throw new ValidationError('An invoice already exists for this job card', { invoiceId: existingInvoice.id });
-  }
-  
-  const items = await this.repos.jobCards.findItems(jobCardId);
-  if (items.length === 0) {
-  throw new ValidationError('Cannot generate an invoice for a job card with no items');
-  }
-  
-  const workshop = await this.repos.workshops.findByIdOrThrow(workshopId);
-  const year = new Date().getFullYear();
-  
-  const admin = this.adminClient;
-  const { data: invoiceNumber, error: numberError } = await admin.rpc('next_invoice_number', {
-  p_workshop_id: workshopId,
-  p_prefix: workshop.invoicePrefix,
-  p_year: year,
-  });
-  if (numberError) {
-  throw new AppError(ErrorCode.INTERNAL, `Invoice numbering failed: ${numberError.message}`, 500);
-  }
-  
-  const invoice = await this.repos.invoices.create({
-  workshop_id: workshopId,
-  job_card_id: jobCardId,
-  invoice_number: invoiceNumber as string,
-  payment_status: 'PENDING', // explicit — DB default (migration 007) exists as a backstop, not the source of truth
-  });
-  
-  for (const item of items) {
-  await this.repos.invoices.addLineItem({
-  invoice_id: invoice.id,
-  description: item.description,
-  quantity: item.quantity,
-  rate: item.rate,
-  });
-  }
-  
-  // Direct repository call, deliberately bypassing JobCardService's
-  // route-level state machine — see class comment above.
-  await this.repos.jobCards.update(jobCardId, workshopId, { status: 'invoiced' });
-  
-  // PKG-046 — generate and store the PDF. Failure here does NOT roll
-  // back the invoice (the invoice record + line items are the source
-  // of truth; the PDF is a derived artifact that is regenerated on
-  // demand by getPdfUrl() if this step fails) — logged, not thrown.
-  try {
-  await this.generateAndStorePdf(workshopId, invoice.id);
-  } catch (err) {
-  logger.error({ err: (err as Error).message, invoiceId: invoice.id }, 'Invoice PDF generation failed (non-fatal, invoice still created)');
-  }
-  
-  captureEvent(workshopId, 'invoice_generated', { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber });
-  
-  return invoice;
-  }
-  
-  /**
-  * Builds the invoice PDF from the stored records, uploads it and records the storage path.
-  * Throws on any failure; callers decide whether that is fatal. Every record is loaded with the
-  * caller's workshopId, so this can be called from creation and from getPdfUrl() alike.
-  */
   private async generateAndStorePdf(workshopId: string, invoiceId: string): Promise<string> {
     const invoice = await this.repos.invoices.findByIdOrThrow(invoiceId, workshopId, 'Invoice');
     const jobCard = await this.repos.jobCards.findByIdOrThrow(invoice.jobCardId, workshopId, 'Job card');
