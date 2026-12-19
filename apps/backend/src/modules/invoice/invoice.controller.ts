@@ -1,7 +1,6 @@
 import type { Request, Response } from 'express';
 import { InvoiceService } from './invoice.service';
 import { NotificationService } from '../notification/notification.service';
-import { ValidationError } from '../../lib/errors';
 
 export async function getInvoice(req: Request, res: Response) {
   const service = new InvoiceService(req.repos);
@@ -26,12 +25,12 @@ export async function getInvoicePdf(req: Request, res: Response) {
   const url = await service.getPdfUrl(req.auth!.workshopId, req.params.id);
   res.json({ success: true, data: { url } });
 }
+
 export async function sendInvoiceWhatsApp(req: Request, res: Response) {
-  const phone = req.body?.customer_phone;
-  if (typeof phone !== 'string') {
-    throw new ValidationError('customer_phone is required');
-  }
+  // The recipient is NEVER taken from the request: any body field (incl. legacy
+  // customer_phone from older app builds) is ignored. The service reads the
+  // number from the invoice's own customer record.
   const service = new InvoiceService(req.repos);
-  const result = await service.sendWhatsApp(req.auth!.workshopId, req.params.id, phone, new NotificationService());
+  const result = await service.sendWhatsApp(req.auth!.workshopId, req.params.id, new NotificationService());
   res.json({ success: true, data: result });
 }
