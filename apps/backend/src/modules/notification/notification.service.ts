@@ -1,6 +1,7 @@
 import { sendWhatsAppTemplate } from '../../lib/wati';
 import { NotificationRepository } from './notification.repository';
 import { logger } from '../../lib/logger';
+import { canonicalPhone } from '../../lib/phone';
 
 const MAX_MESSAGES_PER_24H = 2; // TRAI compliance — locked, do not raise
 
@@ -38,35 +39,37 @@ export class NotificationService {
   private readonly repo = new NotificationRepository();
 
   async queueWhatsApp(params: QueueWhatsAppParams): Promise<{ sent: boolean; reason?: string }> {
-    if (await this.repo.isOptedOut(params.phone)) {
+    const phone = canonicalPhone(params.phone);
+
+    if (await this.repo.isOptedOut(phone)) {
       logger.info({ templateId: params.templateId }, 'WhatsApp send skipped — recipient opted out');
       return { sent: false, reason: 'opted_out' };
     }
 
-    if (!params.skipSameDayDedup && (await this.repo.wasSentToday(params.phone, params.templateId))) {
+    if (!params.skipSameDayDedup && (await this.repo.wasSentToday(phone, params.templateId))) {
       return { sent: false, reason: 'dedup_layer3_already_sent_today' };
     }
 
-    const sentInLast24h = await this.repo.countSentInLast24h(params.phone);
+    const sentInLast24h = await this.repo.countSentInLast24h(phone);
     if (sentInLast24h >= MAX_MESSAGES_PER_24H) {
       logger.warn({ templateId: params.templateId }, 'WhatsApp send blocked — TRAI 24h cap reached');
       return { sent: false, reason: 'trai_24h_cap' };
     }
 
-    const result = await sendWhatsAppTemplate(params.phone, params.templateId, params.variables);
+    const result = await sendWhatsAppTemplate(phone, params.templateId, params.variables);
 
     await this.repo.logSend({
       workshopId: params.workshopId,
       templateId: params.templateId,
-      phone: params.phone,
+      phone,
       status: result.success ? 'sent' : 'failed',
       watiMsgId: result.watiMessageId,
       metadata: { variables: params.variables, ...(params.metadata ?? {}) },
     });
 
-      return result.success ? { sent: true } : { sent: false, reason: result.failureReason };
+    return result.success ? { sent: true } : { sent: false, reason: result.failureReason };
   }
-  
+
   async handleInboundStop(phone: string): Promise<void> {
     await this.repo.optOut(phone, 'User replied STOP');
   }
