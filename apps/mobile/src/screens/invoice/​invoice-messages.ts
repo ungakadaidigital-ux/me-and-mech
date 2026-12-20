@@ -4,7 +4,14 @@ export const INVOICE_MESSAGES = {
   badCustomerPhone: 'வாடிக்கையாளரின் கைபேசி எண் சரியாக இல்லை. வாடிக்கையாளர் விவரத்தில் எண்ணைச் சரிசெய்யுங்கள்.',
   offlineSend: 'WhatsApp அனுப்ப internet தேவை',
   offlinePay: 'Payment confirm பண்ண internet தேவை — data இழக்காது, காத்திருக்கவும்',
+  sharePdf: 'PDF பகிர்',
+  pdfFailed: 'PDF தயாராகவில்லை. சிறிது நேரம் கழித்து முயலுங்கள்.',
+  offlineShare: 'PDF பகிர internet தேவை',
 } as const;
+
+export function shareText(invoiceNumber: string, url: string): string {
+  return `Invoice ${invoiceNumber}\n${url}\n(இந்த இணைப்பு 1 மணி நேரம் மட்டும் செல்லும்)`;
+}
 
 const REASONS: Record<string, string> = {
   opted_out: 'வாடிக்கையாளர் WhatsApp செய்திகளை நிறுத்தியுள்ளார்.',
