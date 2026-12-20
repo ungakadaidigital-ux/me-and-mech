@@ -64,9 +64,9 @@ export class NotificationService {
       metadata: { variables: params.variables, ...(params.metadata ?? {}) },
     });
 
-    return { sent: result.success };
+      return result.success ? { sent: true } : { sent: false, reason: result.failureReason };
   }
-
+  
   async handleInboundStop(phone: string): Promise<void> {
     await this.repo.optOut(phone, 'User replied STOP');
   }
