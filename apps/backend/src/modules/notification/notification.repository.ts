@@ -1,5 +1,6 @@
 import { getAdminClient } from '../../db/admin-client';
 import { rowToCamel } from '../../lib/case-mapping';
+import { canonicalPhone, phoneVariants } from '../../lib/phone';
 
 /**
  * notification_log and whatsapp_opt_out have zero client RLS policies —
@@ -7,6 +8,9 @@ import { rowToCamel } from '../../lib/case-mapping';
  * There is no "attachRepositories" equivalent for this module; every
  * caller (webhooks, cron triggers, the invoice send-whatsapp route) goes
  * through NotificationService, which owns this repository internally.
+ *
+ * Phones are stored canonical (+91XXXXXXXXXX); reads match every legacy
+ * spelling (phoneVariants) so an opt-out can never be missed by format.
  */
 export class NotificationRepository {
   private get client() {
@@ -18,7 +22,7 @@ export class NotificationRepository {
     const { data, error } = await this.client
       .from('notification_log')
       .select('id')
-      .eq('phone', phone)
+      .in('phone', phoneVariants(phone))
       .eq('template_id', templateId)
       .gte('sent_at', `${today}T00:00:00.000Z`)
       .limit(1);
@@ -31,20 +35,25 @@ export class NotificationRepository {
     const { count, error } = await this.client
       .from('notification_log')
       .select('id', { count: 'exact', head: true })
-      .eq('phone', phone)
+      .in('phone', phoneVariants(phone))
       .gte('sent_at', since);
     if (error) throw error;
     return count ?? 0;
   }
 
   async isOptedOut(phone: string): Promise<boolean> {
-    const { data, error } = await this.client.from('whatsapp_opt_out').select('phone').eq('phone', phone).maybeSingle();
+    const { data, error } = await this.client
+      .from('whatsapp_opt_out')
+      .select('phone')
+      .in('phone', phoneVariants(phone))
+      .limit(1);
     if (error) throw error;
-    return !!data;
+    return (data?.length ?? 0) > 0;
   }
 
   async optOut(phone: string, reason: string): Promise<void> {
-    await this.client.from('whatsapp_opt_out').insert({ phone, reason });
+    const { error } = await this.client.from('whatsapp_opt_out').insert({ phone: canonicalPhone(phone), reason });
+    if (error && error.code !== '23505') throw error; // 23505 = already opted out
   }
 
   async logSend(params: {
@@ -60,7 +69,7 @@ export class NotificationRepository {
       .insert({
         workshop_id: params.workshopId,
         template_id: params.templateId,
-        phone: params.phone,
+        phone: canonicalPhone(params.phone),
         status: params.status,
         wati_msg_id: params.watiMsgId,
         metadata: params.metadata,
