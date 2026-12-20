@@ -4,6 +4,8 @@ import { sendOtpSms } from '../../lib/msg91';
 import { InvalidOtpError, OtpExpiredError, ValidationError } from '../../lib/errors';
 import { isValidIndianPhone, normalizeIndianPhone } from '@me-and-mech/shared';
 import { recordSecurityEvent, SecurityAuditEvent } from '../../lib/security-audit';
+import { isTestOtpPhone, testOtpCode } from '../../lib/otp-test-mode';
+import { logger } from '../../lib/logger';
 
 const OTP_TTL_SECONDS = 300; // 5 minutes
 const MAX_VERIFY_ATTEMPTS = 3;
@@ -19,7 +21,9 @@ export async function requestOtp(rawPhone: string): Promise<{ expiresIn: number 
     throw new ValidationError('Phone must be a valid 10-digit Indian mobile number');
   }
   const phone = normalizeIndianPhone(rawPhone);
-  const otp = generateOtp();
+  // Staging-only: allowlisted phones use the fixed test code and skip SMS (see lib/otp-test-mode.ts)
+  const useTestOtp = isTestOtpPhone(phone);
+  const otp = useTestOtp ? testOtpCode() : generateOtp();
   const otpHash = hashSecret(otp);
 
   const supabase = getAdminClient();
@@ -30,7 +34,11 @@ export async function requestOtp(rawPhone: string): Promise<{ expiresIn: number 
   });
   if (error) throw error;
 
-  await sendOtpSms(phone, otp);
+  if (useTestOtp) {
+    logger.warn({ phoneLast4: phone.slice(-4) }, 'Test OTP issued (staging only) — SMS not sent');
+  } else {
+    await sendOtpSms(phone, otp);
+  }
 
   return { expiresIn: OTP_TTL_SECONDS };
 }
