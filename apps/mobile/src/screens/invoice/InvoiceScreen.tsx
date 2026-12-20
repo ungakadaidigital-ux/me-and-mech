@@ -19,9 +19,9 @@ export function InvoiceScreen() {
 
   if (isLoading || !invoice) {
     return (
-      <SafeAreaView style="{styles.container}">
-        <View style="{styles.content}">
-          <LoadingSkeleton height="{200}" width="100%"/>
+      <SafeAreaView style={styles.container}>
+        <View style={styles.content}>
+          <LoadingSkeleton width="100%" height={200} />
         </View>
       </SafeAreaView>
     );
@@ -47,35 +47,49 @@ export function InvoiceScreen() {
   };
 
   return (
-    <SafeAreaView style="{styles.container}">
-      <ScrollView contentContainerStyle="{styles.content}">
-        <Card style="{styles.headerCard}">
+    <SafeAreaView style={styles.container}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Card style={styles.headerCard}>
           <TamilText variant="heading2">{invoice.invoiceNumber}</TamilText>
-          <StatusBadge status="{invoice.paymentStatus}"/>
+          <StatusBadge status={invoice.paymentStatus} />
         </Card>
 
         {invoice.paymentStatus !== 'PAID' && (
           <>
-            <Button disabled="{isOffline}" fullWidth label="WhatsApp-ல் அனுப்பு" loading="{sendWhatsApp.isPending}" onPress="{handleSendWhatsApp}" style="{styles.actionButton}" variant="secondary"/>
+            <Button
+              label="WhatsApp-ல் அனுப்பு"
+              onPress={handleSendWhatsApp}
+              loading={sendWhatsApp.isPending}
+              disabled={isOffline}
+              fullWidth
+              variant="secondary"
+              style={styles.actionButton}
+            />
             {sendResult && (
-              <TamilText : ? Colors.error} Colors.success color="{sendResult.ok" style="{styles.offlineNote}" variant="caption">
+              <TamilText
+                variant="caption"
+                color={sendResult.ok ? Colors.success : Colors.error}
+                style={styles.offlineNote}
+              >
                 {sendResult.text}
               </TamilText>
             )}
             {isOffline && (
-              <TamilText color="{Colors.textSecondary}" style="{styles.offlineNote}" variant="caption">
+              <TamilText variant="caption" color={Colors.textSecondary} style={styles.offlineNote}>
                 {INVOICE_MESSAGES.offlineSend}
               </TamilText>
             )}
 
-            <Button label="பணம் பெற்றேன் — PAID ஆக மாற்று" onPress="{()"> markPaid.mutate(invoice.id)}
+            <Button
+              label="பணம் பெற்றேன் — PAID ஆக மாற்று"
+              onPress={() => markPaid.mutate(invoice.id)}
               loading={markPaid.isPending}
               disabled={isOffline}
               fullWidth
               style={styles.actionButton}
             />
             {isOffline && (
-              <TamilText color="{Colors.textSecondary}" style="{styles.offlineNote}" variant="caption">
+              <TamilText variant="caption" color={Colors.textSecondary} style={styles.offlineNote}>
                 {INVOICE_MESSAGES.offlinePay}
               </TamilText>
             )}
@@ -83,8 +97,8 @@ export function InvoiceScreen() {
         )}
 
         {invoice.paymentStatus === 'PAID' && (
-          <Card style="{styles.paidCard}">
-            <TamilText color="{Colors.success}" variant="heading2">
+          <Card style={styles.paidCard}>
+            <TamilText variant="heading2" color={Colors.success}>
               ✓ செலுத்தப்பட்டது
             </TamilText>
           </Card>
