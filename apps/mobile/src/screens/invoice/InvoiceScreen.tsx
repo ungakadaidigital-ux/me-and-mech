@@ -6,6 +6,7 @@ import { Colors, Spacing } from '../../theme/tokens';
 import { useInvoice, useMarkInvoicePaid, useSendInvoiceWhatsApp } from '../../api/hooks/useInvoices';
 import { useNetworkStatus } from '../../offline/useNetworkStatus';
 import { INVOICE_MESSAGES, messageForReason } from './invoice-messages';
+import { ApiError } from '../../api/client';
 
 export function InvoiceScreen() {
   const route = useRoute<any>();
@@ -35,15 +36,14 @@ export function InvoiceScreen() {
           ? { ok: true, text: INVOICE_MESSAGES.sent }
           : { ok: false, text: messageForReason(result.reason) },
       );
-    } catch (err) {
+       } catch (err) {
       // 400 = the customer record has no valid mobile number (server-side check)
-      const status = (err as { status?: number } | null)?.status;
+      const isBadPhone = err instanceof ApiError && err.statusCode === 400;
       setSendResult({
         ok: false,
-        text: status === 400 ? INVOICE_MESSAGES.badCustomerPhone : INVOICE_MESSAGES.failed,
+        text: isBadPhone ? INVOICE_MESSAGES.badCustomerPhone : INVOICE_MESSAGES.failed,
       });
     }
-  };
 
   return (
     <SafeAreaView style={styles.container}>
