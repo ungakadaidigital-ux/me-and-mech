@@ -19,9 +19,9 @@ export function InvoiceScreen() {
 
   if (isLoading || !invoice) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.content}>
-          <LoadingSkeleton width="100%" height={200} />
+      <SafeAreaView style="{styles.container}">
+        <View style="{styles.content}">
+          <LoadingSkeleton height="{200}" width="100%"/>
         </View>
       </SafeAreaView>
     );
@@ -36,7 +36,7 @@ export function InvoiceScreen() {
           ? { ok: true, text: INVOICE_MESSAGES.sent }
           : { ok: false, text: messageForReason(result.reason) },
       );
-       } catch (err) {
+    } catch (err) {
       // 400 = the customer record has no valid mobile number (server-side check)
       const isBadPhone = err instanceof ApiError && err.statusCode === 400;
       setSendResult({
@@ -44,51 +44,38 @@ export function InvoiceScreen() {
         text: isBadPhone ? INVOICE_MESSAGES.badCustomerPhone : INVOICE_MESSAGES.failed,
       });
     }
+  };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Card style={styles.headerCard}>
+    <SafeAreaView style="{styles.container}">
+      <ScrollView contentContainerStyle="{styles.content}">
+        <Card style="{styles.headerCard}">
           <TamilText variant="heading2">{invoice.invoiceNumber}</TamilText>
-          <StatusBadge status={invoice.paymentStatus} />
+          <StatusBadge status="{invoice.paymentStatus}"/>
         </Card>
 
         {invoice.paymentStatus !== 'PAID' && (
           <>
-            <Button
-              label="WhatsApp-ல் அனுப்பு"
-              onPress={handleSendWhatsApp}
-              loading={sendWhatsApp.isPending}
-              disabled={isOffline}
-              fullWidth
-              variant="secondary"
-              style={styles.actionButton}
-            />
+            <Button disabled="{isOffline}" fullWidth label="WhatsApp-ல் அனுப்பு" loading="{sendWhatsApp.isPending}" onPress="{handleSendWhatsApp}" style="{styles.actionButton}" variant="secondary"/>
             {sendResult && (
-              <TamilText
-                variant="caption"
-                color={sendResult.ok ? Colors.success : Colors.error}
-                style={styles.offlineNote}
-              >
+              <TamilText : ? Colors.error} Colors.success color="{sendResult.ok" style="{styles.offlineNote}" variant="caption">
                 {sendResult.text}
               </TamilText>
             )}
             {isOffline && (
-              <TamilText variant="caption" color={Colors.textSecondary} style={styles.offlineNote}>
+              <TamilText color="{Colors.textSecondary}" style="{styles.offlineNote}" variant="caption">
                 {INVOICE_MESSAGES.offlineSend}
               </TamilText>
             )}
 
-            <Button
-              label="பணம் பெற்றேன் — PAID ஆக மாற்று"
-              onPress={() => markPaid.mutate(invoice.id)}
+            <Button label="பணம் பெற்றேன் — PAID ஆக மாற்று" onPress="{()"> markPaid.mutate(invoice.id)}
               loading={markPaid.isPending}
               disabled={isOffline}
               fullWidth
               style={styles.actionButton}
             />
             {isOffline && (
-              <TamilText variant="caption" color={Colors.textSecondary} style={styles.offlineNote}>
+              <TamilText color="{Colors.textSecondary}" style="{styles.offlineNote}" variant="caption">
                 {INVOICE_MESSAGES.offlinePay}
               </TamilText>
             )}
@@ -96,8 +83,8 @@ export function InvoiceScreen() {
         )}
 
         {invoice.paymentStatus === 'PAID' && (
-          <Card style={styles.paidCard}>
-            <TamilText variant="heading2" color={Colors.success}>
+          <Card style="{styles.paidCard}">
+            <TamilText color="{Colors.success}" variant="heading2">
               ✓ செலுத்தப்பட்டது
             </TamilText>
           </Card>
