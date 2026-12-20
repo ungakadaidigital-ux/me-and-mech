@@ -5,12 +5,18 @@
   "build": {
     "preview": {
       "distribution": "internal",
-      "android": { "buildType": "apk" }
+      "android": { "buildType": "apk" },
+      "env": {
+        "APP_VARIANT": "staging",
+        "API_BASE_URL": "REPLACE_WITH_STAGING_API_URL"
+      }
     },
     "production": {
       "android": { "buildType": "app-bundle" },
       "env": {
-        "NODE_ENV": "production"
+        "NODE_ENV": "production",
+        "APP_VARIANT": "production",
+        "API_BASE_URL": "https://api.meandmech.ungakadaidigital.com"
       }
     }
   },
