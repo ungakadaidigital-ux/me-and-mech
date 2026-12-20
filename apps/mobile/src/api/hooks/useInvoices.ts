@@ -56,3 +56,9 @@ export function useSendInvoiceWhatsApp() {
     },
   });
 }
+
+export function useInvoicePdfUrl() {
+  return useMutation({
+    mutationFn: (invoiceId: string) => apiRequest<{ url: string }>(`/invoices/${invoiceId}/pdf`),
+  });
+}
