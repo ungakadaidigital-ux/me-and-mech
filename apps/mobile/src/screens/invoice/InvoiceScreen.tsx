@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, SafeAreaView, ScrollView } from 'react-native';
 import { useRoute } from '@react-navigation/native';
-import { TamilText, Button, Card, StatusBadge, AmountDisplay, LoadingSkeleton, TextField } from '../../components';
+import { TamilText, Button, Card, StatusBadge, LoadingSkeleton } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
 import { useInvoice, useMarkInvoicePaid, useSendInvoiceWhatsApp } from '../../api/hooks/useInvoices';
 import { useNetworkStatus } from '../../offline/useNetworkStatus';
+import { INVOICE_MESSAGES, messageForReason } from './invoice-messages';
 
 export function InvoiceScreen() {
   const route = useRoute<any>();
@@ -13,8 +14,7 @@ export function InvoiceScreen() {
   const markPaid = useMarkInvoicePaid();
   const sendWhatsApp = useSendInvoiceWhatsApp();
   const { isOffline } = useNetworkStatus();
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [sendResult, setSendResult] = useState<string | undefined>();
+  const [sendResult, setSendResult] = useState<{ ok: boolean; text: string } | undefined>();
 
   if (isLoading || !invoice) {
     return (
@@ -28,15 +28,20 @@ export function InvoiceScreen() {
 
   const handleSendWhatsApp = async () => {
     setSendResult(undefined);
-    if (!/^[6-9]\d{9}$/.test(customerPhone)) {
-      setSendResult('சரியான phone number உள்ளிடவும்');
-      return;
-    }
     try {
-      const result = await sendWhatsApp.mutateAsync({ invoiceId: invoice.id, customerPhone: `+91${customerPhone}` });
-      setSendResult(result.sent ? 'WhatsApp அனுப்பப்பட்டது ✓' : 'அனுப்ப முடியவில்லை');
-    } catch {
-      setSendResult('அனுப்ப முடியவில்லை');
+      const result = await sendWhatsApp.mutateAsync(invoice.id);
+      setSendResult(
+        result.sent
+          ? { ok: true, text: INVOICE_MESSAGES.sent }
+          : { ok: false, text: messageForReason(result.reason) },
+      );
+    } catch (err) {
+      // 400 = the customer record has no valid mobile number (server-side check)
+      const status = (err as { status?: number } | null)?.status;
+      setSendResult({
+        ok: false,
+        text: status === 400 ? INVOICE_MESSAGES.badCustomerPhone : INVOICE_MESSAGES.failed,
+      });
     }
   };
 
@@ -50,14 +55,6 @@ export function InvoiceScreen() {
 
         {invoice.paymentStatus !== 'PAID' && (
           <>
-            <TextField
-              label="Customer Phone (WhatsApp)"
-              value={customerPhone}
-              onChangeText={(t) => setCustomerPhone(t.replace(/\D/g, '').slice(0, 10))}
-              keyboardType="number-pad"
-              maxLength={10}
-              error={sendResult}
-            />
             <Button
               label="WhatsApp-ல் அனுப்பு"
               onPress={handleSendWhatsApp}
@@ -67,9 +64,18 @@ export function InvoiceScreen() {
               variant="secondary"
               style={styles.actionButton}
             />
+            {sendResult && (
+              <TamilText
+                variant="caption"
+                color={sendResult.ok ? Colors.success : Colors.error}
+                style={styles.offlineNote}
+              >
+                {sendResult.text}
+              </TamilText>
+            )}
             {isOffline && (
               <TamilText variant="caption" color={Colors.textSecondary} style={styles.offlineNote}>
-                WhatsApp அனுப்ப internet தேவை
+                {INVOICE_MESSAGES.offlineSend}
               </TamilText>
             )}
 
@@ -83,7 +89,7 @@ export function InvoiceScreen() {
             />
             {isOffline && (
               <TamilText variant="caption" color={Colors.textSecondary} style={styles.offlineNote}>
-                Payment confirm பண்ண internet தேவை — data இழக்காது, காத்திருக்கவும்
+                {INVOICE_MESSAGES.offlinePay}
               </TamilText>
             )}
           </>
