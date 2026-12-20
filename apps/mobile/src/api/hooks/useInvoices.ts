@@ -38,9 +38,21 @@ export function useMarkInvoicePaid() {
   });
 }
 
+export interface SendInvoiceWhatsAppResult {
+  sent: boolean;
+  reason?: string;
+}
+
 export function useSendInvoiceWhatsApp() {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ invoiceId, customerPhone }: { invoiceId: string; customerPhone: string }) =>
-      apiRequest<{ sent: boolean }>(`/invoices/${invoiceId}/send-whatsapp`, { method: 'POST', body: { customer_phone: customerPhone } }),
+    // The recipient is decided by the server (the invoice's own customer) — nothing is sent from the app.
+    mutationFn: (invoiceId: string) =>
+      apiRequest<SendInvoiceWhatsAppResult>(`/invoices/${invoiceId}/send-whatsapp`, { method: 'POST' }),
+    onSuccess: (data, invoiceId) => {
+      if (data.sent) {
+        queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
+      }
+    },
   });
 }
