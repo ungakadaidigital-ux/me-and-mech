@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { WATI_TEMPLATES } from '../../config/wati-templates';
+import { phoneVariants } from '../../lib/phone';
 
 /**
  * F7 — abuse limits for invoice WhatsApp delivery, counted from notification_log
@@ -38,7 +39,7 @@ async function countInvoiceSends(
     .eq('template_id', WATI_TEMPLATES.INVOICE_DELIVERY)
     .gte('sent_at', since.toISOString());
   if (f.workshopId) q = q.eq('workshop_id', f.workshopId);
-  if (f.phone) q = q.eq('phone', f.phone);
+  if (f.phone) q = q.in('phone', phoneVariants(f.phone));
   if (f.invoiceId) q = q.eq('metadata->>invoice_id', f.invoiceId);
   if (f.excludeFailed) q = q.neq('status', 'failed');
   const { count, error } = await q;
