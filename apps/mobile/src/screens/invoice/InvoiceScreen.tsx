@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, SafeAreaView, ScrollView } from 'react-native';
+import { View, StyleSheet, SafeAreaView, ScrollView, Share } from 'react-native';
 import { useRoute } from '@react-navigation/native';
 import { TamilText, Button, Card, StatusBadge, LoadingSkeleton } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
-import { useInvoice, useMarkInvoicePaid, useSendInvoiceWhatsApp } from '../../api/hooks/useInvoices';
+import { useInvoice, useMarkInvoicePaid, useSendInvoiceWhatsApp, useInvoicePdfUrl } from '../../api/hooks/useInvoices';
 import { useNetworkStatus } from '../../offline/useNetworkStatus';
-import { INVOICE_MESSAGES, messageForReason } from './invoice-messages';
 import { ApiError } from '../../api/client';
+import { INVOICE_MESSAGES, messageForReason, shareText } from './invoice-messages';
 
 export function InvoiceScreen() {
   const route = useRoute<any>();
@@ -14,8 +14,10 @@ export function InvoiceScreen() {
   const { data: invoice, isLoading } = useInvoice(invoiceId);
   const markPaid = useMarkInvoicePaid();
   const sendWhatsApp = useSendInvoiceWhatsApp();
+  const pdfUrl = useInvoicePdfUrl();
   const { isOffline } = useNetworkStatus();
   const [sendResult, setSendResult] = useState<{ ok: boolean; text: string } | undefined>();
+  const [shareError, setShareError] = useState<string | undefined>();
 
   if (isLoading || !invoice) {
     return (
@@ -43,6 +45,16 @@ export function InvoiceScreen() {
         ok: false,
         text: isBadPhone ? INVOICE_MESSAGES.badCustomerPhone : INVOICE_MESSAGES.failed,
       });
+    }
+  };
+
+  const handleSharePdf = async () => {
+    setShareError(undefined);
+    try {
+      const { url } = await pdfUrl.mutateAsync(invoice.id);
+      await Share.share({ message: shareText(invoice.invoiceNumber, url) });
+    } catch {
+      setShareError(INVOICE_MESSAGES.pdfFailed);
     }
   };
 
@@ -79,7 +91,31 @@ export function InvoiceScreen() {
                 {INVOICE_MESSAGES.offlineSend}
               </TamilText>
             )}
+          </>
+        )}
 
+        <Button
+          label={INVOICE_MESSAGES.sharePdf}
+          onPress={handleSharePdf}
+          loading={pdfUrl.isPending}
+          disabled={isOffline}
+          fullWidth
+          variant="secondary"
+          style={styles.actionButton}
+        />
+        {shareError && (
+          <TamilText variant="caption" color={Colors.error} style={styles.offlineNote}>
+            {shareError}
+          </TamilText>
+        )}
+        {isOffline && (
+          <TamilText variant="caption" color={Colors.textSecondary} style={styles.offlineNote}>
+            {INVOICE_MESSAGES.offlineShare}
+          </TamilText>
+        )}
+
+        {invoice.paymentStatus !== 'PAID' && (
+          <>
             <Button
               label="பணம் பெற்றேன் — PAID ஆக மாற்று"
               onPress={() => markPaid.mutate(invoice.id)}
