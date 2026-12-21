@@ -16,7 +16,7 @@
       "env": {
         "NODE_ENV": "production",
         "APP_VARIANT": "production",
-        "API_BASE_URL": "https://api.meandmech.ungakadaidigital.com"
+        "API_BASE_URL": "https://me-and-mech-backend.onrender.com"
       }
     }
   },
