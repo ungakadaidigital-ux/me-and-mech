@@ -1,0 +1,49 @@
+name: Build staging APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 45
+    env:
+      APP_VARIANT: staging
+      API_BASE_URL: https://me-and-mech-backend.onrender.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Wake and check the staging API (Render free tier sleeps)
+        run: curl -fsS --retry 6 --retry-delay 20 --max-time 90 "$API_BASE_URL/health"
+      - run: npm ci
+      - run: npm run build --workspace=packages/shared
+      - name: Generate native Android project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install --clean
+      - name: Gradle memory
+        working-directory: apps/mobile/android
+        run: echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g" >> gradle.properties
+      - name: Assemble release APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Publish APK as a pre-release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          ls -la "$APK"
+          cp "$APK" "me-and-mech-staging-${{ github.run_number }}.apk"
+          gh release create "staging-${{ github.run_number }}" --prerelease \
+            --title "Staging APK #${{ github.run_number }}" \
+            --notes "Staging API only (me-and-mech-backend.onrender.com). Not for production." \
+            "me-and-mech-staging-${{ github.run_number }}.apk"
