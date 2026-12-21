@@ -1,0 +1,20 @@
+name: Dependency audit (informational)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Backend + shared runtime dependencies (what runs in production)
+        run: npm audit --omit=dev --workspace=@me-and-mech/backend --workspace=@me-and-mech/shared || true
+      - name: Mobile runtime dependencies
+        run: npm audit --omit=dev --workspace=@me-and-mech/mobile || true
