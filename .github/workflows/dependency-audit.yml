@@ -14,7 +14,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Backend + shared runtime dependencies (what runs in production)
+      - run: npm ci
+      - name: Backend + shared runtime audit (full advisory text)
         run: npm audit --omit=dev --workspace=@me-and-mech/backend --workspace=@me-and-mech/shared || true
-      - name: Mobile runtime dependencies
+      - name: Who pulls these in (backend)
+        run: |
+          for p in cross-spawn websocket-driver postcss zod; do
+            echo "=== $p ==="
+            npm explain "$p" --workspace=@me-and-mech/backend || true
+          done
+      - name: Mobile runtime audit
         run: npm audit --omit=dev --workspace=@me-and-mech/mobile || true
+      - name: Who pulls in xmldom (mobile)
+        run: npm explain @xmldom/xmldom --workspace=@me-and-mech/mobile || true
