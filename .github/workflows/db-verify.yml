@@ -69,7 +69,9 @@ jobs:
 
       - name: Test-OTP guard
         run: bash scripts/verify-otp-test-guard.sh
-      
+
+      - name: Log redaction check
+        run: bash scripts/verify-log-redaction.sh
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
