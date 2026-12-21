@@ -3,7 +3,11 @@
 set -uo pipefail
 LOGGER_JS="apps/backend/dist/lib/logger.js"
 ENV_FILE="apps/backend/.env.test"
-[ -f "$LOGGER_JS" ] || { echo "BLOCKED | $LOGGER_JS இல்லை (முதலில் build)"; exit 2; }
+if [ ! -f "$LOGGER_JS" ]; then
+  echo "dist இல்லை — build செய்கிறேன்"
+  npm run build --workspace=packages/shared >/dev/null 2>&1 && npm run build --workspace=apps/backend >/dev/null 2>&1
+fi
+[ -f "$LOGGER_JS" ] || { echo "BLOCKED | $LOGGER_JS இல்லை (build தோல்வி)"; exit 2; }
 [ -f "$ENV_FILE" ] || { echo "BLOCKED | $ENV_FILE இல்லை (make-test-env.sh)"; exit 2; }
 
 OUT=$(
