@@ -21,6 +21,14 @@ PASS=0; FAIL=0
 boot_rc() {
   (
     set -a; . "$ENV_FILE"; set +a
+    node -e "require('./$ENV_JS')" >/dev/null 2>&1
+  )
+  return $?
+}
+
+guard_rc() {
+  (
+    set -a; . "$ENV_FILE"; set +a
     unset OTP_TEST_MODE OTP_TEST_CODE OTP_TEST_PHONES SUPABASE_URL
     export "$@"
     node -e "require('./$ENV_JS')" >/dev/null 2>&1
@@ -30,7 +38,7 @@ boot_rc() {
 
 check() { # name expect(boot|refuse) VAR=value...
   local name="$1" expect="$2"; shift 2
-  boot_rc "$@"; local rc=$?
+  guard_rc "$@"; local rc=$?
   if { [ "$expect" = boot ] && [ $rc -eq 0 ]; } || { [ "$expect" = refuse ] && [ $rc -ne 0 ]; }; then
     echo "PASS | $name"; PASS=$((PASS+1))
   else
@@ -39,9 +47,9 @@ check() { # name expect(boot|refuse) VAR=value...
 }
 
 # Safety: if the default config cannot even load, the test setup is broken, not the guard.
-boot_rc CASE=baseline || { echo "BLOCKED | env.js ஏற்ற முடியவில்லை (அடிப்படை config)"; exit 2; }
+boot_rc || { echo "BLOCKED | env.js ஏற்ற முடியவில்லை (அடிப்படை config)"; exit 2; }
 
-check "test mode off boots"                     boot   CASE=1
+check "test mode off boots"                     boot   OTP_TEST_MODE=false SUPABASE_URL=$STAGING
 check "test mode on, NON-staging DB refused"    refuse OTP_TEST_MODE=true OTP_TEST_CODE=482915 OTP_TEST_PHONES=9840012345 SUPABASE_URL=$OTHER
 check "test mode on, staging DB boots"          boot   OTP_TEST_MODE=true OTP_TEST_CODE=482915 OTP_TEST_PHONES=9840012345 SUPABASE_URL=$STAGING
 check "test mode on, missing code refused"      refuse OTP_TEST_MODE=true OTP_TEST_PHONES=9840012345 SUPABASE_URL=$STAGING
