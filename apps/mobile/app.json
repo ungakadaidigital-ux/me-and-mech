@@ -24,7 +24,7 @@
       "icon": "./assets/notification-icon.png",
       "color": "#FF6B00"
     },
-    "plugins": ["expo-secure-store"]
+    "plugins": ["expo-secure-store"],
     "extra": {
       "apiBaseUrl": "https://api.meandmech.ungakadaidigital.com",
       "sentryDsn": "",
