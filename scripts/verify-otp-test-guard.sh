@@ -5,7 +5,11 @@ ENV_JS="apps/backend/dist/config/env.js"
 ENV_FILE="apps/backend/.env.test"
 if [ ! -f "$ENV_JS" ]; then
   echo "dist இல்லை — build செய்கிறேன்"
-  npm run build --workspace=packages/shared >/dev/null 2>&1 && npm run build --workspace=apps/backend >/dev/null 2>&1
+  BUILD_LOG="$(mktemp)"
+  if ! { npm run build --workspace=packages/shared && npm run build --workspace=apps/backend; } >"$BUILD_LOG" 2>&1; then
+    echo "--- build பிழை (கடைசி 20 வரிகள்) ---"
+    tail -20 "$BUILD_LOG"
+  fi
 fi
 [ -f "$ENV_JS" ] || { echo "BLOCKED | $ENV_JS இல்லை (build தோல்வி)"; exit 2; }
 [ -f "$ENV_FILE" ] || { echo "BLOCKED | $ENV_FILE இல்லை (make-test-env.sh)"; exit 2; }
