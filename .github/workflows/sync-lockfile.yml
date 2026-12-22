@@ -1,0 +1,40 @@
+name: Sync package-lock.json
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Regenerate package-lock.json and verify
+        run: |
+          npm install --package-lock-only
+          npm ci
+
+      - name: Inspect expo-sqlite build files
+        run: |
+          ls -la node_modules/expo-sqlite/build/ || true
+
+      - name: Commit updated package-lock.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet package-lock.json; then
+            git add package-lock.json
+            git commit -m "chore: sync package-lock.json for expo-sqlite"
+            git push
+          else
+            echo "No changes in package-lock.json"
+          fi
