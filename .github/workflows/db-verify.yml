@@ -59,7 +59,7 @@ jobs:
       - name: Check required scripts exist
         run: |
           missing=0
-          for f in scripts/make-test-env.sh scripts/verify-static.sh scripts/rls-seed.sh scripts/rls-check.sh; do
+          for f in scripts/make-test-env.sh scripts/verify-static.sh scripts/rls-seed.sh scripts/rls-check.sh scripts/verify-otp-test-guard.sh scripts/verify-log-redaction.sh; do
             [ -f "$f" ] || { echo "::error::MISSING $f"; missing=1; }
           done
           if [ -f scripts/rls-check.sh ] && ! grep -q "string_agg(quote_ident(attname)" scripts/rls-check.sh; then
@@ -67,11 +67,6 @@ jobs:
           fi
           exit $missing
 
-      - name: Test-OTP guard
-        run: bash scripts/verify-otp-test-guard.sh
-
-      - name: Log redaction check
-        run: bash scripts/verify-log-redaction.sh
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -110,11 +105,21 @@ jobs:
           mkdir -p reports
           bash scripts/verify-static.sh 2>&1 | tee reports/verify-report.txt
 
+      - name: Test-OTP guard (needs the built backend)
+        run: bash scripts/verify-otp-test-guard.sh 2>&1 | tee reports/otp-guard-report.txt
+
+      - name: Log redaction check (needs the built backend)
+        run: bash scripts/verify-log-redaction.sh 2>&1 | tee reports/log-redaction-report.txt
+
       - name: Seed RLS fixtures (3 workshops)
         run: bash scripts/rls-seed.sh 2>&1 | tee reports/rls-seed-report.txt
 
       - name: RLS check
         run: bash scripts/rls-check.sh 2>&1 | tee reports/rls-report.txt
+
+      - name: Trial lock check (runs once migration 037 and its script exist)
+        if: ${{ hashFiles('apps/backend/supabase/migrations/037_*.sql') != '' && hashFiles('scripts/trial-lock-check.sh') != '' }}
+        run: bash scripts/trial-lock-check.sh 2>&1 | tee reports/trial-lock-report.txt
 
       - name: Subscription guard audit (informational, does not fail the build yet)
         continue-on-error: true
@@ -149,6 +154,10 @@ jobs:
             echo "### RLS check results"
             echo '```'
             grep -h "^SUMMARY" reports/rls-report.txt 2>/dev/null || echo "(no summary produced)"
+            echo '```'
+            echo "### Test-OTP guard / log redaction / trial lock"
+            echo '```'
+            grep -h "^SUMMARY" reports/otp-guard-report.txt reports/log-redaction-report.txt reports/trial-lock-report.txt 2>/dev/null || echo "(no summary produced)"
             echo '```'
             echo "### Subscription guard audit"
             echo '```'
