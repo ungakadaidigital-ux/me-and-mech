@@ -3,7 +3,7 @@
 set -uo pipefail
 LOGGER_JS="apps/backend/dist/lib/logger.js"
 ENV_FILE="apps/backend/.env.test"
-if [ ! -f "$ENV_JS" ]; then
+if [ ! -f "$LOGGER_JS" ]; then
   echo "dist இல்லை — build செய்கிறேன்"
   BUILD_LOG="$(mktemp)"
   if ! { npm run build --workspace=packages/shared && npm run build --workspace=apps/backend; } >"$BUILD_LOG" 2>&1; then
