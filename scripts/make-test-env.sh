@@ -33,6 +33,7 @@ for key in $KEYS; do
   case "$key" in
     NODE_ENV) val="test" ;;
     PORT) val="3000" ;;
+    OTP_TEST_CODE) val="482915" ;;
     ENCRYPTION_KEY) val="$(rand 32)" ;;
     FIREBASE_SERVICE_ACCOUNT_JSON) val="$(firebase_json)" ;;
     *SENTRY_DSN*) val="https://abc123@o0.ingest.sentry.io/0" ;;
