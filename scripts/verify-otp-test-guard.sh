@@ -19,7 +19,12 @@ OTHER="https://abcdefghijklmnopqrst.supabase.co"
 PASS=0; FAIL=0
 
 boot_rc() {
-  ( set -a; . "$ENV_FILE"; set +a; export "$@"; node -e "require('./$ENV_JS')" >/dev/null 2>&1 )
+  (
+    set -a; . "$ENV_FILE"; set +a
+    unset OTP_TEST_MODE OTP_TEST_CODE OTP_TEST_PHONES SUPABASE_URL
+    export "$@"
+    node -e "require('./$ENV_JS')" >/dev/null 2>&1
+  )
   return $?
 }
 
