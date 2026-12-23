@@ -1,0 +1,49 @@
+name: Inspect staging APK (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to inspect
+        default: staging-11
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the existing release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir apk
+
+      - name: Integrity and size
+        run: |
+          ls -l apk
+          sha256sum apk/*.apk
+          echo "--- zip integrity ---"
+          unzip -tq apk/*.apk || true
+
+      - name: Package, SDK levels, ABIs, features
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          "$BT/aapt2" dump badging apk/*.apk | grep -E "^package:|sdkVersion|targetSdkVersion|maxSdkVersion|native-code|uses-feature|uses-library|compatible-screens|application-label:" || true
+          echo "--- ABIs actually packaged ---"
+          unzip -l apk/*.apk | awk '{print $4}' | grep -E '^lib/[^/]+/' | cut -d/ -f2 | sort | uniq -c || true
+
+      - name: Signature
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose --print-certs apk/*.apk || true
+          echo "--- META-INF entries (v1 signature files) ---"
+          unzip -l apk/*.apk | grep META-INF || true
+
+      - name: Alignment and resources.arsc storage (Android 11+ install requirements)
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -c -v 4 apk/*.apk | tail -8 || true
+          echo "--- resources.arsc compression method (must be 'Stored') ---"
+          unzip -v apk/*.apk | grep -E "resources.arsc|Method" || true
