@@ -1,30 +1,35 @@
 {
-  "name": "me-and-mech",
-  "version": "1.0.0",
+  "name": "sengunthar-jobs",
+  "version": "0.1.0",
   "private": true,
-  "description": "Me & Mech — Tamil-first workshop management platform for Tamil Nadu mechanics. Unga Kadai Digital.",
-  "workspaces": [
-    "apps/backend",
-    "apps/mobile",
-    "packages/shared"
-  ],
+  "description": "Sengunthar Connect – Jobs. Community-focused job portal for the global Sengunthar community.",
+  "author": "UNGA KADAI DIGITAL PRIVATE LIMITED",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.11.0",
+    "pnpm": ">=9.15.0 <10"
+  },
   "scripts": {
-    "lint": "npm run lint --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
-    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/backend",
-    "dev:backend": "npm run dev --workspace=apps/backend"
+    "dev:api": "pnpm --filter @sengunthar/api start:dev",
+    "dev:web": "pnpm --filter @sengunthar/web dev",
+    "dev:admin": "pnpm --filter @sengunthar/admin dev",
+    "build:api": "pnpm --filter @sengunthar/api build",
+    "build:web": "pnpm --filter @sengunthar/web build",
+    "build:admin": "pnpm --filter @sengunthar/admin build",
+    "build": "pnpm -r --if-present build",
+    "prisma:generate": "pnpm --filter @sengunthar/api prisma:generate",
+    "prisma:migrate": "pnpm --filter @sengunthar/api prisma:migrate",
+    "prisma:seed": "pnpm --filter @sengunthar/api prisma:seed",
+    "lint": "pnpm -r --if-present lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,yml,yaml,css,scss,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,yml,yaml,css,scss,md}\"",
+    "clean": "pnpm -r --if-present clean"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
-    "@typescript-eslint/eslint-plugin": "^7.18.0",
-    "@typescript-eslint/parser": "^7.18.0",
-    "eslint": "^8.57.0"
-  },
-  "overrides": {
-    "typescript": "5.9.3"
-  },
-  "engines": {
-    "node": ">=22.0.0"
+    "prettier": "^3.3.3",
+    "typescript": "^5.5.4"
   }
 }
+
+முழுமையான கோப்பை தந்துவிட்டேன் திருத்திக் கொடு
