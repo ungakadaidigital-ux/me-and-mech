@@ -22,9 +22,10 @@
     "eslint": "^8.57.0"
   },
   "overrides": {
-    "typescript": "5.9.3",
-    "expo-modules-core": "~1.12.11",
-    "expo-application": "5.9.1"
+  "typescript": "5.9.3",
+  "expo-modules-core": "~1.12.11",
+  "expo-application": "5.9.1",
+  "react-native-svg": "15.2.0"
   },
   "engines": {
     "node": ">=20.0.0"
