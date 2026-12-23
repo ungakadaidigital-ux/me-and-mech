@@ -13,6 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+    
+          - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
 
       # npm 11.2.0+ workspace overrides regression-ஐத் தவிர்க்க
       - name: Pin npm 10.9.0
