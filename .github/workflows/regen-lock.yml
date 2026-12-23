@@ -1,0 +1,36 @@
+name: Regenerate lockfile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Pin npm 10.9.0
+        run: npm install -g npm@10.9.0
+
+      - name: Regenerate lock
+        run: |
+          rm -f package-lock.json
+          npm install --package-lock-only
+
+      - name: Show versions
+        run: npm ls expo-application expo-modules-core || true
+
+      - name: Commit lock
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add package-lock.json
+          git commit -m "chore: regenerate lockfile" || echo "no changes"
+          git push
