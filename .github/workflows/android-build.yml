@@ -1,0 +1,38 @@
+name: Android Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # npm 11.2.0+ workspace overrides regression-ஐத் தவிர்க்க
+      - name: Pin npm 10.9.0
+        run: npm install -g npm@10.9.0
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Verify expo versions
+        run: npm ls expo-application expo-modules-core
+
+      - name: Prebuild Android
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --clean
+
+      - name: Fix Gradle wrapper to 8.6
+        working-directory: apps/mobile
+        run: |
+          sed -i 's|gradle-8.8-all.zip|gradle-8.6-bin.zip|' android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Build release
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon
