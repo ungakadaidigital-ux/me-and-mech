@@ -24,9 +24,9 @@
   "overrides": {
     "typescript": "5.9.3",
     "expo-modules-core": "~1.12.11",
-    "expo-application": "~5.9.0"
+    "expo-application": "5.9.1"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=20.0.0"
   }
 }
