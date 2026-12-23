@@ -25,7 +25,9 @@ jobs:
           npm install --package-lock-only
 
       - name: Show versions
-        run: npm ls expo-application expo-modules-core || true
+        run: |
+          grep -A2 '"node_modules/expo-application"' package-lock.json
+          grep -A2 '"node_modules/expo-modules-core"' package-lock.json
 
       - name: Commit lock
         run: |
