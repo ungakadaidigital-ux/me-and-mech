@@ -45,34 +45,91 @@ onboardingRouter.post(
     if (!parsed.success) throw new ValidationError('Invalid workshop registration data', parsed.error.flatten());
 
     const phone = (req as any).onboardingPhone as string;
-    const result = await onboardWorkshop({
-      phone,
-      shopName: parsed.data.shop_name,
-      ownerName: parsed.data.owner_name,
-      city: parsed.data.city,
-      address: parsed.data.address,
-      gstNumber: parsed.data.gst_number,
-      invoicePrefix: parsed.data.invoice_prefix,
-    });
 
-    const supabase = getAdminClient();
-    const { data: workshop } = await supabase
-      .from('workshops')
-      .select('subscription_status, trial_ends_at')
-      .eq('id', result.workshopId)
-      .single();
+    try {
+      const result = await onboardWorkshop({
+        phone,
+        shopName: parsed.data.shop_name,
+        ownerName: parsed.data.owner_name,
+        city: parsed.data.city,
+        address: parsed.data.address,
+        gstNumber: parsed.data.gst_number,
+        invoicePrefix: parsed.data.invoice_prefix,
+      });
 
-    const session = await issueSession({
-      userId: result.userId,
-      workshopId: result.workshopId,
-      appRole: 'OWNER',
-      subscriptionStatus: workshop!.subscription_status,
-      trialEndsAt: workshop!.trial_ends_at,
-    });
+      const supabase = getAdminClient();
+      const { data: workshop } = await supabase
+        .from('workshops')
+        .select('subscription_status, trial_ends_at')
+        .eq('id', result.workshopId)
+        .single();
 
-    res.status(201).json({
-      workshop: { id: result.workshopId, referralCode: result.referralCode },
-      session,
-    });
+      const session = await issueSession({
+        userId: result.userId,
+        workshopId: result.workshopId,
+        appRole: 'OWNER',
+        subscriptionStatus: workshop!.subscription_status,
+        trialEndsAt: workshop!.trial_ends_at,
+      });
+
+      const payload = {
+        workshop: { id: result.workshopId, referralCode: result.referralCode },
+        session,
+      };
+
+      res.status(201).json({
+        success: true,
+        data: payload,
+        ...payload,
+      });
+    } catch (err: any) {
+      const message = String(err?.message ?? '');
+      const alreadyExists =
+        err?.code === '23505' ||
+        /already exists|duplicate/i.test(message);
+
+      if (alreadyExists) {
+        const supabase = getAdminClient();
+        const { data: existingUser } = await supabase
+          .from('users')
+          .select('id, workshop_id')
+          .eq('phone', phone)
+          .maybeSingle();
+
+        if (existingUser?.workshop_id) {
+          const { data: workshop } = await supabase
+            .from('workshops')
+            .select('subscription_status, trial_ends_at, referral_code')
+            .eq('id', existingUser.workshop_id)
+            .maybeSingle();
+
+          const session = await issueSession({
+            userId: existingUser.id,
+            workshopId: existingUser.workshop_id,
+            appRole: 'OWNER',
+            subscriptionStatus: workshop?.subscription_status ?? 'TRIAL',
+            trialEndsAt: workshop?.trial_ends_at ?? null,
+          });
+
+          const payload = {
+            workshop: {
+              id: existingUser.workshop_id,
+              referralCode: workshop?.referral_code ?? null,
+            },
+            session,
+            recovered: true,
+          };
+
+          res.status(200).json({
+            success: true,
+            data: payload,
+            ...payload,
+          });
+          return;
+        }
+      }
+
+      throw err;
+    }
   }),
 );
