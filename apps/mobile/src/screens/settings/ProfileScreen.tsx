@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, SafeAreaView, ScrollView } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { TamilText, Button, TextField, Card } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
 import { useWorkshop, useUpdateWorkshop } from '../../api/hooks/useWorkshop';
@@ -10,6 +11,7 @@ export function ProfileScreen() {
   const [shopName, setShopName] = useState('');
   const [address, setAddress] = useState('');
   const [upiId, setUpiId] = useState('');
+  const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | undefined>();
 
   useEffect(() => {
     if (workshop) {
@@ -19,18 +21,25 @@ export function ProfileScreen() {
     }
   }, [workshop]);
 
-  const handleSave = () => {
-    updateWorkshop.mutate({ shop_name: shopName, address, upi_id: upiId });
+  const handleSave = async () => {
+    setMessage(undefined);
+    try {
+      await updateWorkshop.mutateAsync({
+        shop_name: shopName.trim(),
+        address: address.trim(),
+        upi_id: upiId.trim(),
+      });
+      setMessage({ type: 'ok', text: 'சேமிக்கப்பட்டது' });
+    } catch (err) {
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'சேமிக்க முடியவில்லை' });
+    }
   };
 
-  // Locked rule: server-controlled via offer_shown flag — never shows
-  // twice, even after app reinstall (the flag lives on the workshop
-  // record, not local device storage).
   const showOneTimeOffer = workshop?.subscriptionStatus === 'trial' && !workshop?.offerShown;
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {showOneTimeOffer && (
           <Card style={styles.offerCard}>
             <TamilText variant="body1" color="#FFFFFF">
@@ -42,6 +51,16 @@ export function ProfileScreen() {
         <TextField label="கடை பெயர்" value={shopName} onChangeText={setShopName} />
         <TextField label="முகவரி" value={address} onChangeText={setAddress} multiline />
         <TextField label="UPI ID" value={upiId} onChangeText={setUpiId} placeholder="yourname@upi" />
+
+        {message ? (
+          <TamilText
+            variant="body2"
+            color={message.type === 'ok' ? Colors.primary : Colors.error}
+            style={styles.message}
+          >
+            {message.text}
+          </TamilText>
+        ) : null}
 
         <Button label="சேமி" onPress={handleSave} loading={updateWorkshop.isPending} fullWidth />
 
@@ -59,5 +78,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.md },
   offerCard: { backgroundColor: Colors.primary, marginBottom: Spacing.md, alignItems: 'center' },
+  message: { marginBottom: Spacing.md },
   subscriptionInfo: { marginTop: Spacing.md, alignItems: 'center' },
 });
