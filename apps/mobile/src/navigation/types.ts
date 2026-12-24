@@ -7,7 +7,7 @@ export type AuthStackParamList = {
 export type MainTabParamList = {
   Dashboard: undefined;
   Jobs: undefined;
-  Voice: undefined;
+  Customers: undefined;
   Reports: undefined;
   Settings: undefined;
 };
@@ -17,6 +17,7 @@ export type RootStackParamList = {
   Main: undefined;
   JobCardDetail: { jobCardId: string };
   NewJobCard: { customerId?: string; vehicleId?: string } | undefined;
+  VoiceBilling: undefined;
   Invoice: { invoiceId: string };
   CustomerDetail: { customerId: string };
   NewCustomer: undefined;
