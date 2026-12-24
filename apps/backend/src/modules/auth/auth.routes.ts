@@ -51,9 +51,12 @@ authRouter.post(
       .eq('phone', phone)
       .maybeSingle();
 
+    // The mobile apiRequest() client requires the { success, data } envelope; the same fields are
+    // also kept at the top level so any reader of the older bare shape keeps working.
     if (!existingUser) {
       const onboardingToken = mintOnboardingProof(phone);
-      return res.json({ isNewUser: true, onboardingToken, phone });
+      const payload = { isNewUser: true, onboardingToken, phone };
+      return res.json({ success: true, data: payload, ...payload });
     }
 
     const session = await issueSession({
@@ -64,7 +67,8 @@ authRouter.post(
       trialEndsAt: (existingUser as any).workshops.trial_ends_at,
     });
 
-    res.json({ isNewUser: false, session, userId: existingUser.id, workshopId: existingUser.workshop_id });
+    const payload = { isNewUser: false, session, userId: existingUser.id, workshopId: existingUser.workshop_id };
+    res.json({ success: true, data: payload, ...payload });
   }),
 );
 
