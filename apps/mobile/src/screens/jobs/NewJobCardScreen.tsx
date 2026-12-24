@@ -97,7 +97,8 @@ export function NewJobCardScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <TamilText variant="heading2" style={styles.sectionTitle}>
+        <Button label="🎙️ குரலில் சொல்லுங்கள்" onPress={() => navigation.navigate('VoiceBilling')} variant="ghost" />
+          <TamilText variant="heading2" style={styles.sectionTitle}>
           வாடிக்கையாளர்
         </TamilText>
         {customerId ? (
