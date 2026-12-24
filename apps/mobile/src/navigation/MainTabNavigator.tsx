@@ -5,19 +5,16 @@ import type { MainTabParamList } from './types';
 import { Colors } from '../theme/tokens';
 import { DashboardScreen } from '../screens/dashboard/DashboardScreen';
 import { JobListScreen } from '../screens/jobs/JobListScreen';
-import { VoiceBillingScreen } from '../screens/voice/VoiceBillingScreen';
+import { CustomerListScreen } from '../screens/customers/CustomerListScreen';
 import { ReportsScreen } from '../screens/dashboard/ReportsScreen';
 import { SettingsScreen } from '../screens/settings/SettingsScreen';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-// Simple emoji icons rather than an icon font/library — keeps this module
-// dependency-light; swap for a proper icon set (e.g. @expo/vector-icons,
-// already ships with Expo) at the design-polish pass.
 const TAB_ICONS: Record<keyof MainTabParamList, string> = {
   Dashboard: '🏠',
   Jobs: '🔧',
-  Voice: '🎙️',
+  Customers: '👥',
   Reports: '📊',
   Settings: '⚙️',
 };
@@ -33,10 +30,10 @@ export function MainTabNavigator() {
       })}
     >
       <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ tabBarLabel: 'முகப்பு' }} />
-      <Tab.Screen name="Jobs" component={JobListScreen} options={{ tabBarLabel: 'Jobs' }} />
-      <Tab.Screen name="Voice" component={VoiceBillingScreen} options={{ tabBarLabel: 'குரல்' }} />
-      <Tab.Screen name="Reports" component={ReportsScreen} options={{ tabBarLabel: 'Reports' }} />
-      <Tab.Screen name="Settings" component={SettingsScreen} options={{ tabBarLabel: 'Settings' }} />
+      <Tab.Screen name="Jobs" component={JobListScreen} options={{ tabBarLabel: 'வேலைகள்' }} />
+      <Tab.Screen name="Customers" component={CustomerListScreen} options={{ tabBarLabel: 'வாடிக்கையாளர்கள்' }} />
+      <Tab.Screen name="Reports" component={ReportsScreen} options={{ tabBarLabel: 'அறிக்கைகள்' }} />
+      <Tab.Screen name="Settings" component={SettingsScreen} options={{ tabBarLabel: 'அமைப்புகள்' }} />
     </Tab.Navigator>
   );
 }
