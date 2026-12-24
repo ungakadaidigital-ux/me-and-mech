@@ -11,7 +11,8 @@ import { useJobCards } from '../../api/hooks/useJobCards';
 import { useNetworkStatus } from '../../offline/useNetworkStatus';
 import { getPendingCount } from '../../offline/sync';
 import { getPushToken } from '../../push/registerPush';
-import { ta, type JobStatusKey } from '../../i18n/ta';
+import { ta, type JobStatusKey } from '../../../i18n/ta';
+
 
 export function DashboardScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
