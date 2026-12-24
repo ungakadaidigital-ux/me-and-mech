@@ -11,8 +11,28 @@ import { useJobCards } from '../../api/hooks/useJobCards';
 import { useNetworkStatus } from '../../offline/useNetworkStatus';
 import { getPendingCount } from '../../offline/sync';
 import { getPushToken } from '../../push/registerPush';
-import { ta, type JobStatusKey } from '../../../i18n/ta';
 
+const STATUS_LABELS = {
+  draft: 'வரைவு',
+  in_progress: 'நடைபெறுகிறது',
+  invoiced: 'பில் தயார்',
+  paid: 'பணம் பெறப்பட்டது',
+} as const;
+
+type JobStatusKey = keyof typeof STATUS_LABELS;
+
+const UI_TEXT = {
+  brandLine: 'Me & Mech · Workshop OS',
+  greeting: (ownerName: string) => `வணக்கம், ${ownerName}`,
+  trialBanner: '30 நாள் சிறப்பு இலவச அனுபவம் — எல்லா வசதிகளையும் பயன்படுத்துங்கள்',
+  pendingSync: (count: number) => `${count} மாற்றங்கள் இணையத்தில் சேரக் காத்திருக்கின்றன`,
+  pendingBills: 'நிலுவை பில்கள்',
+  revenue30Days: '30 நாள் வருமானம்',
+  newJobCard: '+ புதிய வேலை அட்டை',
+  recentJobs: 'சமீபத்திய வேலைகள்',
+  noRecentJobs: 'இன்னும் வேலைகள் இல்லை',
+  newCustomerVehicle: '+ புதிய வாடிக்கையாளர் / வண்டி',
+} as const;
 
 export function DashboardScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -42,8 +62,8 @@ export function DashboardScreen() {
   };
 
   const getStatusLabel = (status: string) => {
-    if (status in ta.status) {
-      return ta.status[status as JobStatusKey];
+    if (status in STATUS_LABELS) {
+      return STATUS_LABELS[status as JobStatusKey];
     }
     return status;
   };
@@ -57,14 +77,14 @@ export function DashboardScreen() {
       >
         <View style={styles.headerBlock}>
           <TamilText variant="caption" color={Colors.textSecondary}>
-            {ta.brand.name} · {ta.brand.product}
+            {UI_TEXT.brandLine}
           </TamilText>
           {workshopLoading ? (
             <LoadingSkeleton width="70%" height={28} />
           ) : (
             <>
               <TamilText variant="heading1" style={styles.greeting}>
-                {ta.home.greeting(workshop?.ownerName ?? '')}
+                {UI_TEXT.greeting(workshop?.ownerName ?? '')}
               </TamilText>
               {workshop?.shopName ? (
                 <TamilText variant="body2" color={Colors.textSecondary}>
@@ -78,7 +98,7 @@ export function DashboardScreen() {
         {workshop?.subscriptionStatus === 'trial' && (
           <Card style={styles.trialCard}>
             <TamilText variant="body2" color={Colors.primaryDark}>
-              {ta.home.trialBanner}
+              {UI_TEXT.trialBanner}
             </TamilText>
           </Card>
         )}
@@ -86,7 +106,7 @@ export function DashboardScreen() {
         {pendingCount > 0 && (
           <Card style={styles.syncCard}>
             <TamilText variant="caption" color={Colors.warning}>
-              {pendingCount} மாற்றங்கள் இணையத்தில் சேரக் காத்திருக்கின்றன
+              {UI_TEXT.pendingSync(pendingCount)}
             </TamilText>
           </Card>
         )}
@@ -94,7 +114,7 @@ export function DashboardScreen() {
         <View style={styles.statsRow}>
           <Card style={styles.statCard}>
             <TamilText variant="caption" color={Colors.textSecondary}>
-              {ta.home.pendingBills}
+              {UI_TEXT.pendingBills}
             </TamilText>
             {jobsLoading ? (
               <LoadingSkeleton width={60} height={24} />
@@ -104,7 +124,7 @@ export function DashboardScreen() {
           </Card>
           <Card style={styles.statCard}>
             <TamilText variant="caption" color={Colors.textSecondary}>
-              {ta.home.revenue30Days}
+              {UI_TEXT.revenue30Days}
             </TamilText>
             {revenue ? (
               <AmountDisplay amount={revenue.paidCount * 500} size="small" />
@@ -115,24 +135,24 @@ export function DashboardScreen() {
         </View>
 
         <Button
-          label={ta.home.newJobCard}
+          label={UI_TEXT.newJobCard}
           onPress={() => navigation.navigate('NewJobCard')}
           fullWidth
           style={styles.newJobButton}
         />
 
         <TamilText variant="heading2" style={styles.sectionTitle}>
-          {ta.home.recentJobs}
+          {UI_TEXT.recentJobs}
         </TamilText>
         {jobsLoading ? (
           <LoadingSkeleton width="100%" height={80} />
         ) : recentJobs.length === 0 ? (
           <Card style={styles.emptyCard}>
             <TamilText variant="body2" color={Colors.textSecondary} style={styles.emptyText}>
-              {ta.home.noRecentJobs}
+              {UI_TEXT.noRecentJobs}
             </TamilText>
             <Button
-              label={ta.home.newCustomerVehicle}
+              label={UI_TEXT.newCustomerVehicle}
               onPress={() => navigation.navigate('NewJobCard')}
               fullWidth
             />
