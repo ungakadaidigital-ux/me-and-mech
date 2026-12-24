@@ -13,6 +13,7 @@ import { NewCustomerScreen } from '../screens/customers/NewCustomerScreen';
 import { NewVehicleScreen } from '../screens/vehicles/NewVehicleScreen';
 import { ReferralScreen } from '../screens/settings/ReferralScreen';
 import { ProfileScreen } from '../screens/settings/ProfileScreen';
+import { VoiceBillingScreen } from '../screens/voice/VoiceBillingScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -42,6 +43,7 @@ export function RootNavigator() {
             <Stack.Screen name="Main" component={MainTabNavigator} />
             <Stack.Screen name="JobCardDetail" component={JobCardDetailScreen} options={{ headerShown: true, title: 'Job Card' }} />
             <Stack.Screen name="NewJobCard" component={NewJobCardScreen} options={{ headerShown: true, title: 'புதிய Job' }} />
+            <Stack.Screen name="VoiceBilling" component={VoiceBillingScreen} options={{ headerShown: true, title: 'குரல் பில்' }} />
             <Stack.Screen name="Invoice" component={InvoiceScreen} options={{ headerShown: true, title: 'Invoice' }} />
             <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ headerShown: true, title: 'Customer' }} />
             <Stack.Screen name="NewCustomer" component={NewCustomerScreen} options={{ headerShown: true, title: 'புதிய Customer' }} />
