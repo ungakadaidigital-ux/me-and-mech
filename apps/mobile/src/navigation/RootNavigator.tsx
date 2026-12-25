@@ -41,15 +41,15 @@ export function RootNavigator() {
         ) : (
           <>
             <Stack.Screen name="Main" component={MainTabNavigator} />
-            <Stack.Screen name="JobCardDetail" component={JobCardDetailScreen} options={{ headerShown: true, title: 'Job Card' }} />
-            <Stack.Screen name="NewJobCard" component={NewJobCardScreen} options={{ headerShown: true, title: 'புதிய Job' }} />
+            <Stack.Screen name="JobCardDetail" component={JobCardDetailScreen} options={{ headerShown: true, title: 'வேலை அட்டை' }} />
+            <Stack.Screen name="NewJobCard" component={NewJobCardScreen} options={{ headerShown: true, title: 'புதிய வேலை அட்டை' }} />
             <Stack.Screen name="VoiceBilling" component={VoiceBillingScreen} options={{ headerShown: true, title: 'குரல் பில்' }} />
-            <Stack.Screen name="Invoice" component={InvoiceScreen} options={{ headerShown: true, title: 'Invoice' }} />
-            <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ headerShown: true, title: 'Customer' }} />
-            <Stack.Screen name="NewCustomer" component={NewCustomerScreen} options={{ headerShown: true, title: 'புதிய Customer' }} />
-            <Stack.Screen name="NewVehicle" component={NewVehicleScreen} options={{ headerShown: true, title: 'புதிய Vehicle' }} />
-            <Stack.Screen name="Referral" component={ReferralScreen} options={{ headerShown: true, title: 'Referral' }} />
-            <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: true, title: 'Profile' }} />
+            <Stack.Screen name="Invoice" component={InvoiceScreen} options={{ headerShown: true, title: 'பில்' }} />
+            <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ headerShown: true, title: 'வாடிக்கையாளர்' }} />
+            <Stack.Screen name="NewCustomer" component={NewCustomerScreen} options={{ headerShown: true, title: 'புதிய வாடிக்கையாளர்' }} />
+            <Stack.Screen name="NewVehicle" component={NewVehicleScreen} options={{ headerShown: true, title: 'புதிய வாகனம்' }} />
+            <Stack.Screen name="Referral" component={ReferralScreen} options={{ headerShown: true, title: 'பரிந்துரை' }} />
+            <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: true, title: 'சுயவிவரம்' }} />       
           </>
         )}
       </Stack.Navigator>
