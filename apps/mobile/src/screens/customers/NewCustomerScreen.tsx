@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -7,6 +7,21 @@ import type { RootStackParamList } from '../../navigation/types';
 import { TamilText, Button, TextField } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
 import { useCreateCustomer } from '../../api/hooks/useCustomers';
+
+function customerErrorMessage(err: unknown): string {
+  const e = (err ?? {}) as Record<string, unknown>;
+  const message = typeof e.message === 'string' ? e.message : '';
+  const code = typeof e.code === 'string' ? e.code : '';
+  const status = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : 0;
+
+  if (code === 'ERR_DUPLICATE_PHONE' || status === 409 || /already exists/i.test(message)) {
+    return 'இந்த மொபைல் எண்ணில் வாடிக்கையாளர் ஏற்கெனவே உள்ளார்';
+  }
+  if (/network request failed/i.test(message)) {
+    return 'இணைய இணைப்பில் பிழை. சில வினாடிகள் கழித்து மீண்டும் முயலவும்';
+  }
+  return message || 'Customer சேமிக்க முடியவில்லை';
+}
 
 export function NewCustomerScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -30,7 +45,7 @@ export function NewCustomerScreen() {
       const customer = await createCustomer.mutateAsync({ name: name.trim(), phone, city: city.trim() || undefined });
       navigation.replace('CustomerDetail', { customerId: customer.id });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Customer சேமிக்க முடியவில்லை');
+      setError(customerErrorMessage(err));
     }
   };
 
