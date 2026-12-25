@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, StyleSheet, SafeAreaView, ScrollView, Linking } from 'react-native';
+import { View, StyleSheet, ScrollView, Linking } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { TamilText, Button, Card, LoadingSkeleton } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
 import { useReferralStatus } from '../../api/hooks/useWorkshop';
