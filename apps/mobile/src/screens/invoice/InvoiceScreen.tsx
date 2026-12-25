@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, SafeAreaView, ScrollView, Share } from 'react-native';
+import { View, StyleSheet, ScrollView, Share } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute } from '@react-navigation/native';
 import { TamilText, Button, Card, StatusBadge, LoadingSkeleton } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
