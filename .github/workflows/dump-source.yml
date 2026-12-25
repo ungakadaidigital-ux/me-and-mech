@@ -1,0 +1,54 @@
+name: Dump source files for review (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      group:
+        description: "mobile-screens | mobile-core | shared-backend"
+        required: true
+        default: mobile-screens
+
+permissions:
+  contents: read
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Print files
+        env:
+          GROUP: ${{ inputs.group }}
+        run: |
+          show() {
+            for f in "$@"; do
+              echo "===== FILE: $f ====="
+              if [ -f "$f" ]; then cat "$f"; else echo "(MISSING)"; fi
+              echo
+            done
+          }
+          case "$GROUP" in
+            mobile-screens)
+              echo "--- all screen files ---"; git ls-files apps/mobile/src/screens
+              show apps/mobile/src/screens/jobs/NewJobCardScreen.tsx \
+                   apps/mobile/src/screens/jobs/JobCardDetailScreen.tsx \
+                   apps/mobile/src/screens/customers/CustomerDetailScreen.tsx \
+                   apps/mobile/src/screens/customers/NewCustomerScreen.tsx \
+                   apps/mobile/src/screens/customers/CustomerListScreen.tsx \
+                   apps/mobile/src/screens/invoice/InvoiceScreen.tsx \
+                   apps/mobile/src/navigation/types.ts \
+                   apps/mobile/src/navigation/RootNavigator.tsx \
+                   apps/mobile/src/navigation/MainTabNavigator.tsx
+              ;;
+            mobile-core)
+              show apps/mobile/src/api/client.ts apps/mobile/src/theme/tokens.ts apps/mobile/src/i18n/ta.ts
+              for f in $(git ls-files 'apps/mobile/src/api/hooks/*' 'apps/mobile/src/offline/*'); do show "$f"; done
+              for f in $(git ls-files 'apps/mobile/src/components/*' | grep -E '/(index|Button|TamilText|TextField|Card|StatusBadge)\.(ts|tsx)$'); do show "$f"; done
+              ;;
+            shared-backend)
+              for f in $(git ls-files 'packages/shared/src/*' | grep -E '(customer|vehicle|job-card|invoice|api|error|index)'); do show "$f"; done
+              for f in $(git ls-files 'apps/backend/src/modules/*' | grep -iE '/(job-?cards?|jobs?|customers?|vehicles?)/' | grep -v '\.test\.'); do show "$f"; done
+              show apps/backend/src/middleware/error-handler.ts apps/backend/src/lib/errors.ts
+              ;;
+            *) echo "unknown group: $GROUP"; exit 1 ;;
+          esac
