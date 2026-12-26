@@ -1,67 +1,180 @@
 import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../navigation/types';
-import { TamilText, Button, TextField } from '../../components';
+import { TamilText, Button, TextField, Card } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
+import { ta } from '../../i18n/ta';
+import { ApiError } from '../../api/client';
+import { apiErrorMessage } from '../../api/error-messages';
 import { useCreateCustomer } from '../../api/hooks/useCustomers';
+import { useCreateVehicle } from '../../api/hooks/useVehicles';
 
-function customerErrorMessage(err: unknown): string {
-  const e = (err ?? {}) as Record<string, unknown>;
-  const message = typeof e.message === 'string' ? e.message : '';
-  const code = typeof e.code === 'string' ? e.code : '';
-  const status = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : 0;
+interface FormErrors {
+  name?: string;
+  phone?: string;
+  vehicle?: string;
+  form?: string;
+}
 
-  if (code === 'ERR_DUPLICATE_PHONE' || status === 409 || /already exists/i.test(message)) {
-    return 'இந்த மொபைல் எண்ணில் வாடிக்கையாளர் ஏற்கெனவே உள்ளார்';
-  }
-  if (/network request failed/i.test(message)) {
-    return 'இணைய இணைப்பில் பிழை. சில வினாடிகள் கழித்து மீண்டும் முயலவும்';
-  }
-  return message || 'Customer சேமிக்க முடியவில்லை';
+interface ExistingCustomer {
+  id: string;
+  name?: string;
+}
+
+/** The backend's 409 carries the already-registered customer in details.existingCustomer. */
+function readExistingCustomer(details: unknown): ExistingCustomer | undefined {
+  const d = details as { existingCustomer?: { id?: unknown; name?: unknown } } | null | undefined;
+  const existing = d?.existingCustomer;
+  if (!existing || typeof existing.id !== 'string') return undefined;
+  return { id: existing.id, name: typeof existing.name === 'string' ? existing.name : undefined };
 }
 
 export function NewCustomerScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const route = useRoute<RouteProp<RootStackParamList, 'NewCustomer'>>();
+  const returnToJob = route.params?.returnToJob === true;
+
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
-  const [error, setError] = useState<string | undefined>();
+  const [vehicleNumber, setVehicleNumber] = useState('');
+  const [make, setMake] = useState('');
+  const [model, setModel] = useState('');
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [existing, setExisting] = useState<ExistingCustomer | undefined>();
+  // Once the customer exists, a retry (e.g. after the vehicle step failed) must not create it again.
+  const [createdCustomerId, setCreatedCustomerId] = useState<string | undefined>();
+
   const createCustomer = useCreateCustomer();
+  const createVehicle = useCreateVehicle();
+  const saving = createCustomer.isPending || createVehicle.isPending;
+
+  const finish = (customerId: string, vehicleId?: string) => {
+    if (returnToJob) {
+      navigation.navigate('NewJobCard', { customerId, vehicleId });
+    } else {
+      navigation.replace('CustomerDetail', { customerId });
+    }
+  };
 
   const handleSave = async () => {
-    setError(undefined);
-    if (!name.trim()) {
-      setError('பெயரை உள்ளிடவும்');
-      return;
+    setExisting(undefined);
+    const next: FormErrors = {};
+    if (!name.trim()) next.name = ta.customer.nameRequired;
+    if (!/^[6-9]\d{9}$/.test(phone)) next.phone = ta.customer.phoneInvalid;
+    const plate = vehicleNumber.trim();
+    if (plate && plate.length < 6) next.vehicle = ta.customer.vehicleNumberInvalid;
+    setErrors(next);
+    if (next.name || next.phone || next.vehicle) return;
+
+    let customerId = createdCustomerId;
+    if (!customerId) {
+      try {
+        const customer = await createCustomer.mutateAsync({ name: name.trim(), phone, city: city.trim() || undefined });
+        customerId = customer.id;
+        setCreatedCustomerId(customer.id);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'ERR_DUPLICATE_PHONE') {
+          const found = readExistingCustomer(err.details);
+          if (found) {
+            setExisting(found);
+            setErrors({ phone: ta.customer.duplicatePhone });
+            return;
+          }
+        }
+        setErrors({ form: apiErrorMessage(err, ta.customer.saveFailed) });
+        return;
+      }
     }
-    if (!/^[6-9]\d{9}$/.test(phone)) {
-      setError('சரியான phone number உள்ளிடவும்');
-      return;
+
+    let vehicleId: string | undefined;
+    if (plate) {
+      try {
+        const vehicle = await createVehicle.mutateAsync({
+          customer_id: customerId,
+          vehicle_number: plate,
+          make: make.trim() || undefined,
+          model: model.trim() || undefined,
+        });
+        vehicleId = vehicle.id;
+      } catch (err) {
+        const isValidation = err instanceof ApiError && err.code === 'ERR_VALIDATION_FAILED';
+        setErrors({
+          vehicle: isValidation ? ta.customer.vehicleNumberInvalid : apiErrorMessage(err, ta.customer.vehicleSaveFailed),
+          form: ta.customer.savedButVehicleFailed,
+        });
+        return;
+      }
     }
-    try {
-      const customer = await createCustomer.mutateAsync({ name: name.trim(), phone, city: city.trim() || undefined });
-      navigation.replace('CustomerDetail', { customerId: customer.id });
-    } catch (err) {
-      setError(customerErrorMessage(err));
-    }
+
+    finish(customerId, vehicleId);
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.content}>
-        <TextField label="பெயர்" value={name} onChangeText={setName} placeholder="ராஜேஷ் குமார்" />
-        <TextField label="மொபைல் எண்" value={phone} onChangeText={(t) => setPhone(t.replace(/\D/g, '').slice(0, 10))} keyboardType="number-pad" maxLength={10} />
-        <TextField label="ஊர் (optional)" value={city} onChangeText={setCity} />
-        {error ? (
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <TextField
+          label={ta.customer.name}
+          value={name}
+          onChangeText={setName}
+          placeholder={ta.customer.namePlaceholder}
+          error={errors.name}
+        />
+        <TextField
+          label={ta.customer.phone}
+          value={phone}
+          onChangeText={(t) => setPhone(t.replace(/\D/g, '').slice(0, 10))}
+          keyboardType="number-pad"
+          maxLength={10}
+          error={errors.phone}
+        />
+
+        {existing ? (
+          <Card style={styles.existingCard}>
+            <TamilText variant="body2" color={Colors.textSecondary}>
+              {ta.customer.existingHint}
+            </TamilText>
+            {existing.name ? <TamilText variant="body1">{existing.name}</TamilText> : null}
+            <Button
+              label={returnToJob ? ta.customer.useExisting : ta.customer.openExisting}
+              onPress={() => finish(existing.id)}
+              fullWidth
+              style={styles.existingButton}
+            />
+          </Card>
+        ) : null}
+
+        <TextField label={ta.customer.city} value={city} onChangeText={setCity} />
+
+        <TamilText variant="heading2" style={styles.sectionTitle}>
+          {ta.customer.vehicleSection}
+        </TamilText>
+        <TextField
+          label={ta.customer.vehicleNumber}
+          value={vehicleNumber}
+          onChangeText={(t) => setVehicleNumber(t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12))}
+          placeholder={ta.customer.vehicleNumberHint}
+          error={errors.vehicle}
+        />
+        <View style={styles.row}>
+          <View style={styles.rowField}>
+            <TextField label={ta.customer.make} value={make} onChangeText={setMake} placeholder={ta.customer.makePlaceholder} />
+          </View>
+          <View style={styles.rowField}>
+            <TextField label={ta.customer.model} value={model} onChangeText={setModel} placeholder={ta.customer.modelPlaceholder} />
+          </View>
+        </View>
+
+        {errors.form ? (
           <TamilText variant="body2" color={Colors.error} style={styles.error}>
-            {error}
+            {errors.form}
           </TamilText>
         ) : null}
-        <Button label="சேமி" onPress={handleSave} loading={createCustomer.isPending} fullWidth />
-      </View>
+        <Button label={ta.common.save} onPress={handleSave} loading={saving} fullWidth />
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -69,5 +182,10 @@ export function NewCustomerScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.md },
+  sectionTitle: { marginVertical: Spacing.sm },
+  row: { flexDirection: 'row', gap: Spacing.sm },
+  rowField: { flex: 1 },
   error: { marginBottom: Spacing.md },
+  existingCard: { marginBottom: Spacing.md },
+  existingButton: { marginTop: Spacing.sm },
 });
