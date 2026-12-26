@@ -20,7 +20,7 @@ export type RootStackParamList = {
   VoiceBilling: undefined;
   Invoice: { invoiceId: string };
   CustomerDetail: { customerId: string };
-  NewCustomer: undefined;
+  NewCustomer: { returnToJob?: boolean } | undefined;
   NewVehicle: { customerId: string };
   Referral: undefined;
   Profile: undefined;
