@@ -11,6 +11,7 @@ import { useCreateJobCard } from '../../api/hooks/useJobCards';
 import { useCustomers, useCustomer } from '../../api/hooks/useCustomers';
 import { useVehiclesForCustomer } from '../../api/hooks/useVehicles';
 import { apiErrorMessage } from '../../api/error-messages';
+import { useNetworkStatus } from '../../offline/useNetworkStatus';
 import { toList } from '../../utils/to-list';
 import { isValidRate, isValidQuantity } from '../../utils/money';
 
@@ -65,6 +66,7 @@ export function NewJobCardScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<any>();
   const routeParams = route.params as { customerId?: string; vehicleId?: string } | undefined;
+  const { isOffline } = useNetworkStatus();
 
   const [customerId, setCustomerId] = useState<string | undefined>(routeParams?.customerId);
   const [vehicleId, setVehicleId] = useState<string | undefined>(routeParams?.vehicleId);
@@ -82,9 +84,10 @@ export function NewJobCardScreen() {
   const debouncedSearch = useDebounced(search, 300);
   const createJobCard = useCreateJobCard();
   const customersQuery = useCustomers(debouncedSearch.trim() || undefined);
-  const { data: selectedCustomer } = useCustomer(customerId);
+  const customerQuery = useCustomer(customerId);
   const vehiclesQuery = useVehiclesForCustomer(customerId);
 
+  const selectedCustomer = customerQuery.data;
   const customers = toList<CustomerRow>(customersQuery.data);
   const vehicleList = Array.isArray(vehiclesQuery.data) ? vehiclesQuery.data : [];
 
@@ -132,10 +135,12 @@ export function NewJobCardScreen() {
     return JOB_TYPE_CHIPS.find((c) => c.key === jobTypeKey)?.label ?? '';
   };
 
+  const vehicleLoadMessage = isOffline ? ta.job.noCachedVehicles : ta.job.loadFailed;
+
   const validate = (): FormErrors => {
     const next: FormErrors = {};
     if (!customerId) next.customer = ta.job.selectCustomer;
-    else if (!vehicleId) next.vehicle = ta.job.selectVehicle;
+    else if (!vehicleId) next.vehicle = vehiclesQuery.isError ? vehicleLoadMessage : ta.job.selectVehicle;
     if (resolveJobType().length < 2) next.jobType = ta.job.jobTypeRequired;
 
     for (const it of items.filter((row) => row.description.trim() || row.rate.trim())) {
@@ -192,9 +197,23 @@ export function NewJobCardScreen() {
     }
   };
 
+  const customerCardName = selectedCustomer
+    ? selectedCustomer.name
+    : customerQuery.isLoading
+      ? ta.common.loading
+      : ta.job.selectedCustomerFallback;
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {isOffline ? (
+          <Card style={styles.notice}>
+            <TamilText variant="body2" color={Colors.textSecondary}>
+              {ta.job.offlineNotice}
+            </TamilText>
+          </Card>
+        ) : null}
+
         <Button label={ta.job.voiceButton} onPress={() => navigation.navigate('VoiceBilling')} variant="ghost" />
 
         <View onLayout={onSectionLayout('customer')}>
@@ -203,7 +222,7 @@ export function NewJobCardScreen() {
           </TamilText>
           {customerId ? (
             <Card style={styles.itemCard}>
-              <TamilText variant="body1">{selectedCustomer ? selectedCustomer.name : ta.common.loading}</TamilText>
+              <TamilText variant="body1">{customerCardName}</TamilText>
               {selectedCustomer ? (
                 <TamilText variant="caption" color={Colors.textSecondary}>
                   {selectedCustomer.phone}
@@ -229,7 +248,15 @@ export function NewJobCardScreen() {
                   {ta.common.loading}
                 </TamilText>
               ) : null}
-              {!customersQuery.isFetching && customers.length === 0 && debouncedSearch.trim() ? (
+              {customersQuery.isError ? (
+                <>
+                  <TamilText variant="body2" color={Colors.error} style={styles.fieldError}>
+                    {ta.job.loadFailed}
+                  </TamilText>
+                  <Button label={ta.common.retry} onPress={() => customersQuery.refetch()} variant="secondary" />
+                </>
+              ) : null}
+              {!customersQuery.isFetching && !customersQuery.isError && customers.length === 0 && debouncedSearch.trim() ? (
                 <TamilText variant="body2" color={Colors.textSecondary}>
                   {ta.job.searchNoResult}
                 </TamilText>
@@ -239,6 +266,7 @@ export function NewJobCardScreen() {
                 onPress={() => navigation.navigate('NewCustomer', { returnToJob: true })}
                 variant="secondary"
                 fullWidth
+                disabled={isOffline}
                 style={styles.newCustomerButton}
               />
             </>
@@ -251,6 +279,11 @@ export function NewJobCardScreen() {
             <TamilText variant="heading2" style={styles.sectionTitle}>
               {ta.job.vehicle}
             </TamilText>
+            {vehiclesQuery.isLoading ? (
+              <TamilText variant="body2" color={Colors.textSecondary}>
+                {ta.common.loading}
+              </TamilText>
+            ) : null}
             {vehicleList.map((v) => {
               const selected = v.id === vehicleId;
               return (
@@ -270,7 +303,15 @@ export function NewJobCardScreen() {
                 </Pressable>
               );
             })}
-            {!vehiclesQuery.isLoading && vehicleList.length === 0 ? (
+            {vehiclesQuery.isError ? (
+              <>
+                <TamilText variant="body2" color={Colors.error} style={styles.fieldError}>
+                  {vehicleLoadMessage}
+                </TamilText>
+                <Button label={ta.common.retry} onPress={() => vehiclesQuery.refetch()} variant="secondary" />
+              </>
+            ) : null}
+            {!vehiclesQuery.isLoading && !vehiclesQuery.isError && vehicleList.length === 0 ? (
               <TamilText variant="body2" color={Colors.textSecondary}>
                 {ta.job.noVehicles}
               </TamilText>
@@ -279,6 +320,7 @@ export function NewJobCardScreen() {
               label={ta.customer.newVehicle}
               onPress={() => navigation.navigate('NewVehicle', { customerId })}
               variant="ghost"
+              disabled={isOffline}
             />
             <FieldError message={errors.vehicle} />
           </View>
@@ -369,6 +411,7 @@ export function NewJobCardScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.md },
+  notice: { marginBottom: Spacing.md, backgroundColor: '#FFF8E1' },
   sectionTitle: { marginVertical: Spacing.sm },
   hint: { marginBottom: Spacing.sm },
   itemCard: { marginBottom: Spacing.sm },
