@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const createVehicleSchema = z.object({
   customer_id: z.string().uuid(),
-  vehicle_number: z.string().min(6),
+  vehicle_number: z.string().min(5),
   make: z.string().optional(),
   model: z.string().optional(),
   year: z.number().int().min(1980).max(2100).optional(),
