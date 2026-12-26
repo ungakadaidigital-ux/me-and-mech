@@ -14,6 +14,7 @@ import { NewVehicleScreen } from '../screens/vehicles/NewVehicleScreen';
 import { ReferralScreen } from '../screens/settings/ReferralScreen';
 import { ProfileScreen } from '../screens/settings/ProfileScreen';
 import { VoiceBillingScreen } from '../screens/voice/VoiceBillingScreen';
+import { ta } from '../i18n/ta';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -41,15 +42,15 @@ export function RootNavigator() {
         ) : (
           <>
             <Stack.Screen name="Main" component={MainTabNavigator} />
-            <Stack.Screen name="JobCardDetail" component={JobCardDetailScreen} options={{ headerShown: true, title: 'வேலை அட்டை' }} />
-            <Stack.Screen name="NewJobCard" component={NewJobCardScreen} options={{ headerShown: true, title: 'புதிய வேலை அட்டை' }} />
-            <Stack.Screen name="VoiceBilling" component={VoiceBillingScreen} options={{ headerShown: true, title: 'குரல் பில்' }} />
-            <Stack.Screen name="Invoice" component={InvoiceScreen} options={{ headerShown: true, title: 'பில்' }} />
-            <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ headerShown: true, title: 'வாடிக்கையாளர்' }} />
-            <Stack.Screen name="NewCustomer" component={NewCustomerScreen} options={{ headerShown: true, title: 'புதிய வாடிக்கையாளர்' }} />
-            <Stack.Screen name="NewVehicle" component={NewVehicleScreen} options={{ headerShown: true, title: 'புதிய வாகனம்' }} />
-            <Stack.Screen name="Referral" component={ReferralScreen} options={{ headerShown: true, title: 'பரிந்துரை' }} />
-            <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: true, title: 'சுயவிவரம்' }} />       
+            <Stack.Screen name="JobCardDetail" component={JobCardDetailScreen} options={{ headerShown: true, title: ta.screens.jobCard }} />
+            <Stack.Screen name="NewJobCard" component={NewJobCardScreen} options={{ headerShown: true, title: ta.screens.newJobCard }} />
+            <Stack.Screen name="VoiceBilling" component={VoiceBillingScreen} options={{ headerShown: true, title: ta.screens.voiceBilling }} />
+            <Stack.Screen name="Invoice" component={InvoiceScreen} options={{ headerShown: true, title: ta.screens.invoice }} />
+            <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ headerShown: true, title: ta.screens.customer }} />
+            <Stack.Screen name="NewCustomer" component={NewCustomerScreen} options={{ headerShown: true, title: ta.screens.newCustomer }} />
+            <Stack.Screen name="NewVehicle" component={NewVehicleScreen} options={{ headerShown: true, title: ta.screens.newVehicle }} />
+            <Stack.Screen name="Referral" component={ReferralScreen} options={{ headerShown: true, title: ta.screens.referral }} />
+            <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: true, title: ta.screens.profile }} />
           </>
         )}
       </Stack.Navigator>
