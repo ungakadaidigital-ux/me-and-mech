@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       group:
-        description: "mobile-screens | mobile-core | shared-backend"
+        description: "mobile-screens | mobile-core | shared-backend | next-batch"
         required: true
-        default: mobile-screens
+        default: next-batch
 
 permissions:
   contents: read
@@ -49,6 +49,29 @@ jobs:
               for f in $(git ls-files 'packages/shared/src/*' | grep -E '(customer|vehicle|job-card|invoice|api|error|index)'); do show "$f"; done
               for f in $(git ls-files 'apps/backend/src/modules/*' | grep -iE '/(job-?cards?|jobs?|customers?|vehicles?)/' | grep -v '\.test\.'); do show "$f"; done
               show apps/backend/src/middleware/error-handler.ts apps/backend/src/lib/errors.ts
+              ;;
+            next-batch)
+              echo "--- mobile runtime (non-type) imports of @me-and-mech/shared ---"
+              grep -rn "from '@me-and-mech/shared'" apps/mobile/src | grep -v "import type" || true
+              show apps/mobile/src/screens/jobs/JobListScreen.tsx \
+                   apps/mobile/src/screens/dashboard/DashboardScreen.tsx \
+                   apps/mobile/src/screens/settings/ProfileScreen.tsx \
+                   apps/mobile/src/screens/voice/VoiceBillingScreen.tsx \
+                   apps/mobile/src/screens/vehicles/NewVehicleScreen.tsx \
+                   apps/mobile/src/components/AmountDisplay.tsx \
+                   apps/mobile/src/api/types.ts \
+                   apps/mobile/src/api/queryClient.ts \
+                   apps/mobile/App.tsx \
+                   packages/shared/src/utils/validation.ts \
+                   packages/shared/src/utils/format.ts \
+                   packages/shared/src/types/domain.ts
+              echo "--- files that mention vehicle-number validation ---"
+              grep -rlE "isValidTnVehicleNumber|vehicle_number|vehicleNumber" apps/backend packages/shared --include=*.ts | grep -v node_modules | grep -v dist
+              for f in $(grep -rlE "isValidTnVehicleNumber" apps/backend packages/shared --include=*.test.ts | grep -v node_modules | grep -v dist); do show "$f"; done
+              echo "--- backend tests folder ---"; git ls-files 'apps/backend/tests/*' 'apps/backend/src/**/*.test.ts' | head -60
+              show apps/backend/tests/integration/core-flow.test.ts
+              for f in $(git ls-files 'apps/backend/src/db/*' | grep -E '(job-card|invoice|vehicle|customer)[^/]*repository|repository-factory'); do show "$f"; done
+              for f in $(git ls-files 'apps/backend/supabase/migrations/*' | grep -E '/(004|005|006)_'); do show "$f"; done
               ;;
             *) echo "unknown group: $GROUP"; exit 1 ;;
           esac
