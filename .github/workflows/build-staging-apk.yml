@@ -36,14 +36,21 @@ jobs:
       - name: Assemble release APK
         working-directory: apps/mobile/android
         run: ./gradlew assembleRelease --no-daemon
+      - name: Verify APK signature and print hash
+        run: |
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose "$APK"
+          sha256sum "$APK"
       - name: Publish APK as a pre-release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           ls -la "$APK"
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
           cp "$APK" "me-and-mech-staging-${{ github.run_number }}.apk"
           gh release create "staging-${{ github.run_number }}" --prerelease \
             --title "Staging APK #${{ github.run_number }}" \
-            --notes "Staging API only (me-and-mech-backend.onrender.com). Not for production." \
+            --notes "Staging API only (me-and-mech-backend.onrender.com). Not for production. SHA-256: $SHA" \
             "me-and-mech-staging-${{ github.run_number }}.apk"
