@@ -1,11 +1,7 @@
 import type { Repositories } from '../../db/repository-factory';
-import { isValidTnVehicleNumber } from '@me-and-mech/shared';
+import { canonicalVehicleNumber, isAcceptableVehicleNumber } from '@me-and-mech/shared';
 import { ValidationError, DuplicateVehicleNumberError, NotFoundError } from '../../lib/errors';
 import type { CreateVehicleInput, UpdateVehicleInput } from './vehicle.validation';
-
-function normalizePlate(input: string): string {
-  return input.replace(/\s+/g, '').toUpperCase();
-}
 
 export class VehicleService {
   constructor(private readonly repos: Repositories) {}
@@ -24,10 +20,11 @@ export class VehicleService {
   }
 
   async create(workshopId: string, input: CreateVehicleInput) {
-    if (!isValidTnVehicleNumber(input.vehicle_number)) {
-      throw new ValidationError('Vehicle number must be a valid TN registration (e.g. TN01AB1234)');
+    // Spaces, hyphens and dots are removed so "TN-09-AB-1234" and "TN09AB1234" are the same vehicle.
+    const vehicleNumber = canonicalVehicleNumber(input.vehicle_number);
+    if (!isAcceptableVehicleNumber(vehicleNumber)) {
+      throw new ValidationError('Vehicle number must be 5 to 12 letters and digits (e.g. TN01AB1234)');
     }
-    const vehicleNumber = normalizePlate(input.vehicle_number);
 
     const customer = await this.repos.customers.findById(input.customer_id, workshopId);
     if (!customer) throw new NotFoundError('Customer');
