@@ -7,3 +7,4 @@ export * from './OfflineBanner';
 export * from './BottomSheet';
 export * from './TextField';
 export * from './Card';
+export * from './Chip';
