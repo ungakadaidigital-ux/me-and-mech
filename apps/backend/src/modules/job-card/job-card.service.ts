@@ -1,6 +1,7 @@
 import type { Repositories } from '../../db/repository-factory';
 import type { JobCardStatus } from '@me-and-mech/shared';
 import { ValidationError, NotFoundError } from '../../lib/errors';
+import { logger } from '../../lib/logger';
 import type { CreateJobCardInput, AddJobCardItemInput } from './job-card.validation';
 
 /**
@@ -31,7 +32,20 @@ export class JobCardService {
   async getById(workshopId: string, id: string) {
     const jobCard = await this.repos.jobCards.findByIdOrThrow(id, workshopId, 'Job card');
     const items = await this.repos.jobCards.findItems(id);
-    return { ...jobCard, items };
+
+    // Pointer for the app's "view invoice" button (an invoice is 1:1 with its job card). Best-effort:
+    // a failed lookup must never stop the job card itself from loading.
+    let invoiceId: string | null = null;
+    if (jobCard.status === 'invoiced' || jobCard.status === 'paid') {
+      try {
+        const invoice = await this.repos.invoices.findByJobCard(id);
+        invoiceId = invoice?.id ?? null;
+      } catch (err) {
+        logger.warn({ err: (err as Error).message, jobCardId: id }, 'Invoice lookup for job card failed');
+      }
+    }
+
+    return { ...jobCard, items, invoiceId };
   }
 
   async create(workshopId: string, input: CreateJobCardInput) {
