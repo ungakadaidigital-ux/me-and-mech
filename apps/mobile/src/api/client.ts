@@ -1,3 +1,4 @@
+import NetInfo from '@react-native-community/netinfo';
 import { API_BASE_URL } from '../config/env';
 import { useAuthStore } from '../store/auth.store';
 import type { ApiResponse } from '@me-and-mech/shared';
@@ -17,6 +18,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export function isConnectivityError(err: unknown): boolean {
   return err instanceof ApiError && (err.code === 'ERR_NETWORK' || err.code === 'ERR_TIMEOUT');
+}
+
+/** Only a plain "request could not be made" failure is retried; a timeout already waited a full minute. */
+function isRetryableNetworkFailure(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'ERR_NETWORK';
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
@@ -73,8 +79,8 @@ interface RequestOptions {
 /**
  * PKG-039 — API Client. Single choke point for every backend call from
  * the app: auth header injection, one automatic 401-retry-after-refresh,
- * request timeout, GET retries on connectivity errors, and a consistent
- * ApiError shape matching the backend's ApiResponse envelope.
+ * request timeout, GET retries when the connection itself fails, and a
+ * consistent ApiError shape matching the backend's ApiResponse envelope.
  */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, isFormData = false, skipAuth = false } = options;
@@ -119,7 +125,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       response = await send();
       break;
     } catch (err) {
-      if (attempt < attempts - 1 && isConnectivityError(err)) {
+      if (attempt < attempts - 1 && isRetryableNetworkFailure(err)) {
+        const net = await NetInfo.fetch();
+        if (!net.isConnected) throw err; // genuinely offline: fail fast, no point waiting
         await sleep(RETRY_DELAYS_MS[attempt] ?? 3000);
         continue;
       }
