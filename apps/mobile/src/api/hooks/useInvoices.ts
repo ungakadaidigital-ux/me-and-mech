@@ -17,6 +17,7 @@ export function useGenerateInvoice() {
     onSuccess: (_data, jobCardId) => {
       queryClient.invalidateQueries({ queryKey: ['job-card', jobCardId] });
       queryClient.invalidateQueries({ queryKey: ['job-cards'] });
+      queryClient.invalidateQueries({ queryKey: ['reports'] });
     },
   });
 }
@@ -33,7 +34,10 @@ export function useMarkInvoicePaid() {
     mutationFn: (invoiceId: string) => apiRequest<Invoice>(`/invoices/${invoiceId}/mark-paid`, { method: 'POST' }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['invoice', data.id] });
+      const jobCardId = (data as unknown as { jobCardId?: string }).jobCardId;
+      if (jobCardId) queryClient.invalidateQueries({ queryKey: ['job-card', jobCardId] });
       queryClient.invalidateQueries({ queryKey: ['job-cards'] });
+      queryClient.invalidateQueries({ queryKey: ['reports'] });
     },
   });
 }
