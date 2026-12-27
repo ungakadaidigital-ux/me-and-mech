@@ -5,12 +5,12 @@ import { apiRequest } from '../client';
 import { enqueueMutation } from '../../offline/sync';
 import { getDb } from '../../offline/db';
 import type { JobCard } from '@me-and-mech/shared';
-import type { PaginatedResult } from '../types';
+import type { PaginatedResult, JobCardListItem } from '../types';
 
 export function useJobCards() {
   return useQuery({
     queryKey: ['job-cards'],
-    queryFn: () => apiRequest<PaginatedResult<JobCard>>('/jobs'),
+    queryFn: () => apiRequest<PaginatedResult<JobCardListItem>>('/jobs'),
   });
 }
 
