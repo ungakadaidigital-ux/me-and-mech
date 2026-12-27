@@ -73,5 +73,19 @@ jobs:
               for f in $(git ls-files 'apps/backend/src/db/*' | grep -E '(job-card|invoice|vehicle|customer)[^/]*repository|repository-factory'); do show "$f"; done
               for f in $(git ls-files 'apps/backend/supabase/migrations/*' | grep -E '/(004|005|006)_'); do show "$f"; done
               ;;
+              money-batch)
+              show scripts/trial-lock-check.sh .github/workflows/db-verify.yml .github/workflows/deploy-staging.yml \
+                   apps/backend/supabase/migrations/037_trial_festival_grace.sql \
+                   apps/backend/src/config/wati-templates.ts apps/backend/src/middleware/error-handler.ts \
+                   apps/backend/tests/fakes/fake-supabase-client.ts \
+                   apps/mobile/src/api/hooks/useWorkshop.ts apps/mobile/src/api/error-messages.ts \
+                   apps/mobile/src/screens/invoice/InvoiceScreen.tsx apps/mobile/src/screens/dashboard/DashboardScreen.tsx \
+                   apps/mobile/src/navigation/types.ts apps/mobile/src/navigation/RootNavigator.tsx apps/mobile/src/navigation/MainTabNavigator.tsx \
+                   apps/mobile/package.json apps/backend/package.json
+              for f in $(git ls-files 'apps/backend/src/modules/reports/*' 'apps/backend/src/modules/invoice/*' 'apps/backend/src/modules/pdf/*' 'apps/backend/src/modules/workshop/*' 'apps/backend/src/modules/engagement/*' 'apps/backend/src/modules/notification/*' | grep -v '\.test\.'); do show "$f"; done
+              for f in $(git ls-files 'apps/backend/supabase/migrations/*' | grep -E '/(007|008|019|028)_'); do show "$f"; done
+              for f in $(git ls-files 'apps/mobile/src/api/hooks/*' 'apps/mobile/src/screens/reports/*' 'apps/mobile/src/screens/invoice/*'); do show "$f"; done
+              echo "--- trial mentions ---"; grep -rl "trial" apps/backend/src || true
+              ;;
             *) echo "unknown group: $GROUP"; exit 1 ;;
           esac
