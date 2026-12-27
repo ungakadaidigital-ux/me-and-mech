@@ -30,6 +30,12 @@ export interface JobCardItemInsert {
   rate: string;
 }
 
+/** Display names for a page of job cards (list screens show who/which vehicle, not just ids). */
+export interface JobCardDisplayLabels {
+  customerNames: Map<string, string>;
+  vehicleNumbers: Map<string, string>;
+}
+
 /** Postgres unique-violation error code. */
 const UNIQUE_VIOLATION = '23505';
 
@@ -76,6 +82,29 @@ export class JobCardRepository extends BaseRepository<JobCard, JobCardInsert, Jo
       if (existing) return { jobCard: existing, created: false };
     }
     throw error;
+  }
+
+  /**
+   * Customer names and vehicle numbers for a page of job cards: two batched queries (never one per row),
+   * both scoped to the workshop. Ids that are not found are simply absent from the maps.
+   */
+  async findDisplayLabels(workshopId: string, customerIds: string[], vehicleIds: string[]): Promise<JobCardDisplayLabels> {
+    const customerNames = new Map<string, string>();
+    const vehicleNumbers = new Map<string, string>();
+    const cIds = [...new Set(customerIds)];
+    const vIds = [...new Set(vehicleIds)];
+
+    if (cIds.length > 0) {
+      const { data, error } = await this.client.from('customers').select('id, name').eq('workshop_id', workshopId).in('id', cIds);
+      if (error) throw error;
+      for (const row of data ?? []) customerNames.set(row.id as string, row.name as string);
+    }
+    if (vIds.length > 0) {
+      const { data, error } = await this.client.from('vehicles').select('id, vehicle_number').eq('workshop_id', workshopId).in('id', vIds);
+      if (error) throw error;
+      for (const row of data ?? []) vehicleNumbers.set(row.id as string, row.vehicle_number as string);
+    }
+    return { customerNames, vehicleNumbers };
   }
 
   async addItem(item: JobCardItemInsert): Promise<JobCardItem> {
