@@ -19,8 +19,8 @@ Run the verify for each step before moving to the next:
 - [ ] 034_create_generate_invoice_function.sql
 - [ ] 035_adjust_notification_log_dedup_for_invoices.sql
 - [ ] 036_fix_notification_log_dedup_for_invoices.sql
-- [ ] 037_*.sql  (trial end at IST midnight, Sunday/holiday grace, public_holidays, cron sweep)
-- [ ] 038_*.sql  (job_cards.client_request_id idempotency, ZERO_TOTAL check in invoice function)
+- [ ] 037_trial_festival_grace.sql
+- [ ] 038_job_cards_idempotency_and_invoice_total.sql
 
 Files are in apps/backend/supabase/migrations/.
 
