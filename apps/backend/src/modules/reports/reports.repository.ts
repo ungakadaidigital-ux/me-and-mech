@@ -1,4 +1,22 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { summariseMoney, type InvoiceMoneyRow } from './money-summary';
+
+/** PostgREST returns at most 1000 rows per request; money sums must never silently stop at that limit. */
+const PAGE_SIZE = 1000;
+
+async function fetchAllPages<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data ?? [];
+    all.push(...rows);
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return all;
+}
 
 /**
  * PKG-035 — Reports & Analytics Module.
@@ -9,20 +27,39 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export class ReportsRepository {
   constructor(private readonly client: SupabaseClient) {}
 
+  /**
+   * Real money from the invoices' own line items (invoices has no total column):
+   *  - revenue: invoices PAID with paid_at inside the window
+   *  - pending: every invoice not fully paid (any age)
+   * Until the payments table exists (migration 039) a "paid" invoice counts as fully paid.
+   */
   async revenueSummary(workshopId: string, sinceIso: string) {
-    const { data, error } = await this.client
-      .from('invoices')
-      .select('payment_status')
-      .eq('workshop_id', workshopId)
-      .gte('created_at', sinceIso);
-    if (error) throw error;
+    const select = 'payment_status, paid_at, invoice_line_items(amount)';
 
-    const rows = data ?? [];
-    return {
-      totalInvoices: rows.length,
-      paidCount: rows.filter((r: any) => r.payment_status === 'PAID').length,
-      pendingCount: rows.filter((r: any) => r.payment_status === 'PENDING').length,
-    };
+    const paidRows = await fetchAllPages<InvoiceMoneyRow>(
+      (from, to) =>
+        this.client
+          .from('invoices')
+          .select(select)
+          .eq('workshop_id', workshopId)
+          .eq('payment_status', 'PAID')
+          .gte('paid_at', sinceIso)
+          .order('id')
+          .range(from, to) as unknown as PromiseLike<{ data: InvoiceMoneyRow[] | null; error: unknown }>,
+    );
+
+    const unpaidRows = await fetchAllPages<InvoiceMoneyRow>(
+      (from, to) =>
+        this.client
+          .from('invoices')
+          .select(select)
+          .eq('workshop_id', workshopId)
+          .neq('payment_status', 'PAID')
+          .order('id')
+          .range(from, to) as unknown as PromiseLike<{ data: InvoiceMoneyRow[] | null; error: unknown }>,
+    );
+
+    return summariseMoney(paidRows, unpaidRows);
   }
 
   async jobCardCounts(workshopId: string, sinceIso: string) {
