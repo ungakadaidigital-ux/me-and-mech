@@ -40,6 +40,11 @@ export class InvoiceService {
     if (items.length === 0) {
       throw new ValidationError('Cannot generate an invoice for a job card with no items');
     }
+    // Friendly early check; the database function (migration 038) enforces the same rule as the backstop.
+    const totalPaise = items.reduce((sum, item) => sum + Math.round(Number(item.quantity) * Number(item.rate) * 100), 0);
+    if (!(totalPaise > 0)) {
+      throw new ValidationError('Cannot generate an invoice with a total of ₹0 or less');
+    }
     // Atomic: number + invoice + line items + job card status in ONE DB transaction (migration 034).
     const { data: invoiceId, error: rpcError } = await this.adminClient.rpc('generate_invoice_from_job_card', {
       p_workshop_id: workshopId,
@@ -57,6 +62,9 @@ export class InvoiceService {
       }
       if (msg.includes('NO_ITEMS')) {
         throw new ValidationError('Cannot generate an invoice for a job card with no items');
+      }
+      if (msg.includes('ZERO_TOTAL')) {
+        throw new ValidationError('Cannot generate an invoice with a total of ₹0 or less');
       }
       logger.error({ err: msg, jobCardId }, 'Atomic invoice creation failed');
       throw new AppError(ErrorCode.INTERNAL, 'Invoice could not be created — please try again', 500);
