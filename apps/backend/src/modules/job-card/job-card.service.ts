@@ -25,8 +25,32 @@ const ALLOWED_TRANSITIONS: Record<JobCardStatus, JobCardStatus[]> = {
 export class JobCardService {
   constructor(private readonly repos: Repositories) {}
 
+  /**
+   * Each row also carries customerName and vehicleNumber so list screens can show who/which vehicle.
+   * Additive fields only. A failed label lookup must never break the list itself: rows then carry null.
+   */
   async list(workshopId: string, page: number, limit: number) {
-    return this.repos.jobCards.findMany(workshopId, { page, limit, orderBy: { column: 'created_at', ascending: false } });
+    const result = await this.repos.jobCards.findMany(workshopId, { page, limit, orderBy: { column: 'created_at', ascending: false } });
+
+    let labels: Awaited<ReturnType<typeof this.repos.jobCards.findDisplayLabels>> | null = null;
+    try {
+      labels = await this.repos.jobCards.findDisplayLabels(
+        workshopId,
+        result.items.map((j) => j.customerId),
+        result.items.map((j) => j.vehicleId),
+      );
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, 'Job card list label lookup failed');
+    }
+
+    return {
+      ...result,
+      items: result.items.map((j) => ({
+        ...j,
+        customerName: labels?.customerNames.get(j.customerId) ?? null,
+        vehicleNumber: labels?.vehicleNumbers.get(j.vehicleId) ?? null,
+      })),
+    };
   }
 
   async getById(workshopId: string, id: string) {
