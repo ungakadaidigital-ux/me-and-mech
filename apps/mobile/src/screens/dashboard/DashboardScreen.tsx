@@ -19,11 +19,13 @@ const UI_TEXT = {
   trialBanner: '30 நாள் சிறப்பு இலவச அனுபவம் — எல்லா வசதிகளையும் பயன்படுத்துங்கள்',
   pendingSync: (count: number) => `${count} மாற்றங்கள் இணையத்தில் சேரக் காத்திருக்கின்றன`,
   pendingBills: 'நிலுவை பில்கள்',
+  billsUnit: 'பில்',
   revenue30Days: '30 நாள் வருமானம்',
   newJobCard: '+ புதிய வேலை அட்டை',
   recentJobs: 'சமீபத்திய வேலைகள்',
   noRecentJobs: 'இன்னும் வேலைகள் இல்லை',
   newCustomerVehicle: '+ புதிய வாடிக்கையாளர் / வண்டி',
+  unavailable: '—',
 } as const;
 
 export function DashboardScreen() {
@@ -31,7 +33,7 @@ export function DashboardScreen() {
   const { isOffline } = useNetworkStatus();
   const { data: workshop, isLoading: workshopLoading, refetch: refetchWorkshop } = useWorkshop();
   const { data: jobCards, isLoading: jobsLoading, refetch: refetchJobs } = useJobCards();
-  const { data: revenue, refetch: refetchRevenue } = useRevenueReport(30);
+  const { data: revenue, isError: revenueError, refetch: refetchRevenue } = useRevenueReport(30);
   const registerPushToken = useRegisterPushToken();
 
   useEffect(() => {
@@ -44,7 +46,6 @@ export function DashboardScreen() {
   }, []);
 
   const pendingCount = getPendingCount();
-  const pendingInvoices = jobCards?.items.filter((j) => j.status === 'invoiced').length ?? 0;
   const recentJobs = jobCards?.items.slice(0, 5) ?? [];
 
   const onRefresh = () => {
@@ -52,6 +53,10 @@ export function DashboardScreen() {
     refetchJobs();
     refetchRevenue();
   };
+
+  // The numbers come from the server (real invoice totals). Until they arrive show a skeleton,
+  // and if they cannot be loaded show a dash instead of a spinner that never ends.
+  const moneyLoading = !revenue && !revenueError;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -101,20 +106,31 @@ export function DashboardScreen() {
             <TamilText variant="caption" color={Colors.textSecondary}>
               {UI_TEXT.pendingBills}
             </TamilText>
-            {jobsLoading ? (
+            {moneyLoading ? (
               <LoadingSkeleton width={60} height={24} />
+            ) : revenue ? (
+              <>
+                <TamilText variant="heading2">
+                  {revenue.pendingCount} {UI_TEXT.billsUnit}
+                </TamilText>
+                {revenue.pendingAmount !== undefined ? (
+                  <AmountDisplay amount={revenue.pendingAmount} size="small" color={Colors.warning} />
+                ) : null}
+              </>
             ) : (
-              <TamilText variant="heading2">{pendingInvoices}</TamilText>
+              <TamilText variant="heading2">{UI_TEXT.unavailable}</TamilText>
             )}
           </Card>
           <Card style={styles.statCard}>
             <TamilText variant="caption" color={Colors.textSecondary}>
               {UI_TEXT.revenue30Days}
             </TamilText>
-            {revenue ? (
-              <AmountDisplay amount={revenue.paidCount * 500} size="small" />
-            ) : (
+            {moneyLoading ? (
               <LoadingSkeleton width={60} height={24} />
+            ) : revenue?.revenueAmount !== undefined ? (
+              <AmountDisplay amount={revenue.revenueAmount} size="small" />
+            ) : (
+              <TamilText variant="heading2">{UI_TEXT.unavailable}</TamilText>
             )}
           </Card>
         </View>
