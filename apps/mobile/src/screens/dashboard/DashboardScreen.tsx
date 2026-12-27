@@ -11,15 +11,7 @@ import { useJobCards } from '../../api/hooks/useJobCards';
 import { useNetworkStatus } from '../../offline/useNetworkStatus';
 import { getPendingCount } from '../../offline/sync';
 import { getPushToken } from '../../push/registerPush';
-
-const STATUS_LABELS = {
-  draft: 'வரைவு',
-  in_progress: 'நடைபெறுகிறது',
-  invoiced: 'பில் தயார்',
-  paid: 'பணம் பெறப்பட்டது',
-} as const;
-
-type JobStatusKey = keyof typeof STATUS_LABELS;
+import { JobCardRow } from '../jobs/JobCardRow';
 
 const UI_TEXT = {
   brandLine: 'Me & Mech · Workshop OS',
@@ -59,13 +51,6 @@ export function DashboardScreen() {
     refetchWorkshop();
     refetchJobs();
     refetchRevenue();
-  };
-
-  const getStatusLabel = (status: string) => {
-    if (status in STATUS_LABELS) {
-      return STATUS_LABELS[status as JobStatusKey];
-    }
-    return status;
   };
 
   return (
@@ -159,12 +144,7 @@ export function DashboardScreen() {
           </Card>
         ) : (
           recentJobs.map((job) => (
-            <Card key={job.id} style={styles.jobCard}>
-              <TamilText variant="body1">{job.jobType}</TamilText>
-              <TamilText variant="caption" color={Colors.textSecondary}>
-                {getStatusLabel(job.status)}
-              </TamilText>
-            </Card>
+            <JobCardRow key={job.id} job={job} onPress={() => navigation.navigate('JobCardDetail', { jobCardId: job.id })} />
           ))
         )}
       </ScrollView>
@@ -185,5 +165,4 @@ const styles = StyleSheet.create({
   sectionTitle: { marginBottom: Spacing.sm },
   emptyCard: { marginBottom: Spacing.sm, gap: Spacing.sm },
   emptyText: { marginBottom: Spacing.xs },
-  jobCard: { marginBottom: Spacing.sm },
 });
