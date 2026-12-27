@@ -35,7 +35,11 @@ interface CreateJobCardInput {
   job_type: string;
   km?: number;
   notes?: string;
-  /** Prepared for server-side de-duplication of retried creates; the backend does not use it yet. */
+  /**
+   * Idempotency key (backend migration 038: unique per workshop). The SCREEN must create it once per
+   * "save" attempt and re-send the same value on every retry; it is replaced only after a success.
+   * The fallback below only protects callers that forget, and gives no protection against retries.
+   */
   client_request_id?: string;
   items: JobCardItemInput[];
 }
@@ -47,8 +51,9 @@ interface CreateJobCardInput {
  * offline: writes an optimistic row to cache_job_cards (is_local_only=1,
  * a client-generated UUID as its id) and enqueues the real create call.
  * If online: creates directly, no queue involved. A network error while
- * "online" is surfaced to the caller and is NOT queued: the first request
- * may already have reached the server, and queuing it would risk a duplicate.
+ * "online" is surfaced to the caller and is NOT queued; the caller retries
+ * with the SAME client_request_id, so a first request that did reach the
+ * server returns the existing job card instead of creating a duplicate.
  */
 export function useCreateJobCard() {
   const queryClient = useQueryClient();
@@ -62,7 +67,7 @@ export function useCreateJobCard() {
         return apiRequest<JobCard>('/jobs', { method: 'POST', body });
       }
 
-      // Offline path — optimistic local record + queue.
+      // Offline path — optimistic local record + queue (the queued body carries the same key, so replay is idempotent).
       const localId = `local_${randomUUID()}`;
       const db = getDb();
       db.runSync(
