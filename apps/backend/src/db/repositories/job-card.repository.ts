@@ -12,6 +12,8 @@ export interface JobCardInsert {
   km?: number;
   notes?: string;
   status?: JobCardStatus;
+  /** Client-generated idempotency key (migration 038). Unique per workshop when present. */
+  client_request_id?: string;
 }
 
 export interface JobCardUpdate {
@@ -28,6 +30,9 @@ export interface JobCardItemInsert {
   rate: string;
 }
 
+/** Postgres unique-violation error code. */
+const UNIQUE_VIOLATION = '23505';
+
 export class JobCardRepository extends BaseRepository<JobCard, JobCardInsert, JobCardUpdate> {
   constructor(client: SupabaseClient) {
     super(client, 'job_cards');
@@ -43,6 +48,34 @@ export class JobCardRepository extends BaseRepository<JobCard, JobCardInsert, Jo
       .gte('created_at', sinceIso);
     if (error) throw error;
     return count ?? 0;
+  }
+
+  /** The job card a client already created with this idempotency key, if any (workshop-scoped). */
+  async findByClientRequestId(workshopId: string, clientRequestId: string): Promise<JobCard | null> {
+    const { data, error } = await this.client
+      .from('job_cards')
+      .select('*')
+      .eq('workshop_id', workshopId)
+      .eq('client_request_id', clientRequestId)
+      .maybeSingle();
+    if (error) throw error;
+    return rowToCamel<JobCard>(data);
+  }
+
+  /**
+   * Insert that survives a retry race. If two requests carry the same client_request_id and
+   * both pass the service's pre-check, the unique index rejects the second; we then return the
+   * winner's row with created=false so the caller must not add items a second time.
+   */
+  async createIdempotent(input: JobCardInsert): Promise<{ jobCard: JobCard; created: boolean }> {
+    const { data, error } = await this.client.from('job_cards').insert(input).select().single();
+    if (!error) return { jobCard: rowToCamel<JobCard>(data) as JobCard, created: true };
+
+    if (error.code === UNIQUE_VIOLATION && input.client_request_id) {
+      const existing = await this.findByClientRequestId(input.workshop_id, input.client_request_id);
+      if (existing) return { jobCard: existing, created: false };
+    }
+    throw error;
   }
 
   async addItem(item: JobCardItemInsert): Promise<JobCardItem> {
