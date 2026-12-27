@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # F6 check: generate_invoice_from_job_card. All writes are rolled back.
+# Checks: grants, cross-tenant, bad status, positive path (+ second call refused),
+# ZERO_TOTAL (migration 038), rollback completeness.
 set -uo pipefail
 URL="${1:-${TEST_DATABASE_URL:-}}"
 [ -n "$URL" ] || { echo "BLOCKED | DB URL தேவை"; exit 2; }
@@ -15,10 +17,14 @@ do $$
 declare
   fn text := 'public.generate_invoice_from_job_card(uuid,uuid)';
   ws_a uuid; ws_b uuid; jc_a uuid; jc_bad uuid; ws_bad uuid; jc_ok uuid; ws_ok uuid;
+  jc_z uuid; ws_z uuid;
   v_inv uuid; msg text; stage text;
   fixture boolean := false;
   n_it int; n_li int; st_call text; st_before text; st_after text;
   inv_before int; inv_after int; cnt_before int; cnt_after int;
+  z_msg text; z_stage text; z_st_before text; z_st_after text;
+  z_inv_before int; z_inv_after int; z_cnt_before int; z_cnt_after int;
+  z_sum_before numeric; z_sum_after numeric;
   yr int := extract(year from (now() at time zone 'Asia/Kolkata'))::int;
 begin
   -- 1. grants
@@ -130,6 +136,58 @@ begin
       else
         raise notice 'RESULT|FAIL|rollback: status % -> %, invoices % -> %, counter % -> %',
           st_before, st_after, inv_before, inv_after, cnt_before, cnt_after;
+      end if;
+    end if;
+  end if;
+
+  -- 5. ZERO_TOTAL (migration 038): items exist but every line is ₹0 -> refused. All writes rolled back.
+  --    Prefer a job card with no invoice so the fixture touches as little as possible.
+  select jc.id, jc.workshop_id into jc_z, ws_z
+    from job_cards jc
+   where exists (select 1 from job_card_items i where i.job_card_id = jc.id)
+   order by exists (select 1 from invoices v where v.job_card_id = jc.id), jc.created_at
+   limit 1;
+  if jc_z is null then
+    raise notice 'RESULT|INCONCLUSIVE|zero-total: items உள்ள job card இல்லை';
+  else
+    select status::text into z_st_before from job_cards where id = jc_z;
+    select count(*) into z_inv_before from invoices where job_card_id = jc_z;
+    select coalesce(sum(amount), 0) into z_sum_before from job_card_items where job_card_id = jc_z;
+    select coalesce(max(last_number), -1) into z_cnt_before
+      from workshop_invoice_counters where workshop_id = ws_z and year = yr;
+    z_msg := null; z_stage := 'fixture';
+    begin
+      delete from invoice_line_items where invoice_id in (select id from invoices where job_card_id = jc_z);
+      delete from invoices where job_card_id = jc_z;
+      update job_cards set status = 'in_progress' where id = jc_z;
+      update job_card_items set rate = 0 where job_card_id = jc_z;
+      z_stage := 'call';
+      perform public.generate_invoice_from_job_card(ws_z, jc_z);
+      z_msg := 'SUCCEEDED';
+      raise exception 'ROLLBACK_MARK';
+    exception when others then
+      if z_msg is null then z_msg := z_stage || ' ERROR ' || sqlerrm; end if;
+    end;
+
+    if z_msg like 'fixture ERROR%' then
+      raise notice 'RESULT|INCONCLUSIVE|zero-total: fixture தயாரிக்க முடியவில்லை (%)', z_msg;
+    elsif z_msg = 'call ERROR ZERO_TOTAL' then
+      raise notice 'RESULT|PASS|zero-total refused';
+    else
+      raise notice 'RESULT|FAIL|zero-total: %', z_msg;
+    end if;
+
+    if z_msg not like 'fixture ERROR%' then
+      select status::text into z_st_after from job_cards where id = jc_z;
+      select count(*) into z_inv_after from invoices where job_card_id = jc_z;
+      select coalesce(sum(amount), 0) into z_sum_after from job_card_items where job_card_id = jc_z;
+      select coalesce(max(last_number), -1) into z_cnt_after
+        from workshop_invoice_counters where workshop_id = ws_z and year = yr;
+      if z_st_after = z_st_before and z_inv_after = z_inv_before and z_sum_after = z_sum_before and z_cnt_after = z_cnt_before then
+        raise notice 'RESULT|PASS|zero-total rollback complete (status, invoices, item totals, counter unchanged)';
+      else
+        raise notice 'RESULT|FAIL|zero-total rollback: status % -> %, invoices % -> %, items % -> %, counter % -> %',
+          z_st_before, z_st_after, z_inv_before, z_inv_after, z_sum_before, z_sum_after, z_cnt_before, z_cnt_after;
       end if;
     end if;
   end if;
