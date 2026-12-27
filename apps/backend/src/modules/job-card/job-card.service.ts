@@ -48,7 +48,24 @@ export class JobCardService {
     return { ...jobCard, items, invoiceId };
   }
 
+  /**
+   * Idempotent when the client sends client_request_id (migration 038): a retry or offline replay of the
+   * same "save" returns the job card that already exists, and never adds its items a second time.
+   *
+   * Known limit: the job card and its items are separate inserts (not one transaction). If the items
+   * fail midway, a retry returns the card as it stands. A single-transaction RPC is the proper fix.
+   */
   async create(workshopId: string, input: CreateJobCardInput) {
+    const requestId = input.client_request_id;
+
+    if (requestId) {
+      const existing = await this.repos.jobCards.findByClientRequestId(workshopId, requestId);
+      if (existing) {
+        logger.info({ jobCardId: existing.id }, 'Job card create replayed (idempotent)');
+        return this.withItems(existing);
+      }
+    }
+
     const customer = await this.repos.customers.findById(input.customer_id, workshopId);
     if (!customer) throw new NotFoundError('Customer');
 
@@ -58,7 +75,7 @@ export class JobCardService {
       throw new ValidationError('Vehicle does not belong to the specified customer');
     }
 
-    const jobCard = await this.repos.jobCards.create({
+    const { jobCard, created } = await this.repos.jobCards.createIdempotent({
       workshop_id: workshopId,
       customer_id: input.customer_id,
       vehicle_id: input.vehicle_id,
@@ -67,13 +84,22 @@ export class JobCardService {
       km: input.km,
       notes: input.notes,
       status: 'draft', // explicit — the state machine depends on this; DB default (migration 005) exists as a backstop, not the source of truth
+      ...(requestId ? { client_request_id: requestId } : {}),
     });
+
+    // Lost a race against a parallel request with the same key: that request owns the items.
+    if (!created) return this.withItems(jobCard);
 
     const items = [];
     for (const item of input.items ?? []) {
       items.push(await this.repos.jobCards.addItem({ job_card_id: jobCard.id, ...item }));
     }
 
+    return { ...jobCard, items };
+  }
+
+  private async withItems<T extends { id: string }>(jobCard: T) {
+    const items = await this.repos.jobCards.findItems(jobCard.id);
     return { ...jobCard, items };
   }
 
