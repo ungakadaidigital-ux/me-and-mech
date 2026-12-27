@@ -8,6 +8,8 @@ import * as SQLite from 'expo-sqlite';
  *   - `sync_queue`: mutations made while offline, replayed in order once
  *     connectivity returns. This is the source of truth for "what still
  *     needs to reach the server."
+ *   - `sync_dead_letter`: mutations the server definitively refused (a 4xx that
+ *     retrying cannot fix). Kept, never silently dropped, so support can see them.
  *   - `cache_*` tables: a read-through local mirror of customers/vehicles/
  *     job_cards, so the app has something to show immediately on cold
  *     start before the network round-trip completes, and so the mechanic
@@ -35,6 +37,17 @@ export function initOfflineDb() {
       created_at TEXT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
       last_error TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_dead_letter (
+      id TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      failed_at TEXT NOT NULL,
+      status_code INTEGER,
+      error_code TEXT,
+      error_message TEXT
     );
 
     CREATE TABLE IF NOT EXISTS cache_customers (
