@@ -38,10 +38,22 @@ export function useVoiceUsage(days = 30) {
   });
 }
 
+/**
+ * revenueAmount / pendingAmount are real totals computed by the server, as strings (e.g. "405.00").
+ * They are optional only so a new app build does not break against an older backend.
+ */
+export interface RevenueReport {
+  totalInvoices: number;
+  paidCount: number;
+  pendingCount: number;
+  revenueAmount?: string;
+  pendingAmount?: string;
+}
+
 export function useRevenueReport(days = 30) {
   return useQuery({
     queryKey: ['reports', 'revenue', days],
-    queryFn: () => apiRequest<{ totalInvoices: number; paidCount: number; pendingCount: number }>(`/reports/revenue?days=${days}`),
+    queryFn: () => apiRequest<RevenueReport>(`/reports/revenue?days=${days}`),
   });
 }
 
