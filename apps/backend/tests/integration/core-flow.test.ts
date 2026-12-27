@@ -35,7 +35,7 @@ function setupFakeAdmin(
     return `${args.p_prefix}-${args.p_year}-${String(next).padStart(3, '0')}`;
   });
 
-  // Mirrors migration 034's generate_invoice_from_job_card RPC for fake DB tests.
+  // Mirrors migration 034/038's generate_invoice_from_job_card RPC for fake DB tests.
   fakeDb.registerRpc('generate_invoice_from_job_card', async (args) => {
     const workshopId = args.p_workshop_id as string;
     const jobCardId = args.p_job_card_id as string;
@@ -53,6 +53,11 @@ function setupFakeAdmin(
     const items = await repos.jobCards.findItems(jobCardId);
     if (items.length === 0) {
       throw new Error('NO_ITEMS');
+    }
+
+    const totalPaise = items.reduce((sum, item) => sum + Math.round(Number(item.quantity) * Number(item.rate) * 100), 0);
+    if (totalPaise <= 0) {
+      throw new Error('ZERO_TOTAL');
     }
 
     const workshop = await repos.workshops.findByIdOrThrow(workshopId);
@@ -203,6 +208,54 @@ describe('Core module integration — full service flow', () => {
     await jobCardService.updateStatus(WORKSHOP_ID, jobCard.id, 'in_progress');
 
     await expect(invoiceService.generateFromJobCard(WORKSHOP_ID, jobCard.id)).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('rejects invoice generation when the items total ₹0', async () => {
+    const customer = await customerService.create(WORKSHOP_ID, { name: 'Test', phone: '9000000005' });
+    const vehicle = await vehicleService.create(WORKSHOP_ID, { customer_id: customer.id, vehicle_number: 'TN37GH3456' });
+    const jobCard = await jobCardService.create(WORKSHOP_ID, {
+      customer_id: customer.id,
+      vehicle_id: vehicle.id,
+      job_type: 'general_service',
+      items: [{ item_type: 'labour', description: 'Free check', quantity: 1, rate: '0' }],
+    });
+    await jobCardService.updateStatus(WORKSHOP_ID, jobCard.id, 'in_progress');
+
+    await expect(invoiceService.generateFromJobCard(WORKSHOP_ID, jobCard.id)).rejects.toMatchObject({ statusCode: 400 });
+    const after = await jobCardService.getById(WORKSHOP_ID, jobCard.id);
+    expect(after.status).toBe('in_progress'); // nothing was invoiced
+  });
+
+  it('job card create is idempotent for the same client_request_id', async () => {
+    const customer = await customerService.create(WORKSHOP_ID, { name: 'Test', phone: '9000000006' });
+    const vehicle = await vehicleService.create(WORKSHOP_ID, { customer_id: customer.id, vehicle_number: 'TN37JK7890' });
+    const requestId = '11111111-1111-4111-8111-111111111111';
+    const input = {
+      customer_id: customer.id,
+      vehicle_id: vehicle.id,
+      job_type: 'general_service',
+      client_request_id: requestId,
+      items: [{ item_type: 'labour' as const, description: 'Oil change', quantity: 1, rate: '350' }],
+    };
+
+    const first = await jobCardService.create(WORKSHOP_ID, input);
+    const second = await jobCardService.create(WORKSHOP_ID, input); // retry / offline replay
+
+    expect(second.id).toBe(first.id);
+    expect(second.items).toHaveLength(1); // items were not added twice
+    const all = await repos.jobCards.findMany(WORKSHOP_ID, { page: 1, limit: 50 });
+    expect(all.items).toHaveLength(1);
+  });
+
+  it('a different client_request_id creates a different job card', async () => {
+    const customer = await customerService.create(WORKSHOP_ID, { name: 'Test', phone: '9000000007' });
+    const vehicle = await vehicleService.create(WORKSHOP_ID, { customer_id: customer.id, vehicle_number: 'TN37LM1357' });
+    const base = { customer_id: customer.id, vehicle_id: vehicle.id, job_type: 'general_service' };
+
+    const a = await jobCardService.create(WORKSHOP_ID, { ...base, client_request_id: '22222222-2222-4222-8222-222222222222' });
+    const b = await jobCardService.create(WORKSHOP_ID, { ...base, client_request_id: '33333333-3333-4333-8333-333333333333' });
+
+    expect(a.id).not.toBe(b.id);
   });
 
   it('invoice numbers increment sequentially per workshop, never collide', async () => {
