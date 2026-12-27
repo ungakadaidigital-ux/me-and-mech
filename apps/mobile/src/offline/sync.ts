@@ -38,16 +38,36 @@ export function getPendingCount(): number {
   return row?.count ?? 0;
 }
 
+/** Mutations the server refused for good; kept so nothing the mechanic entered vanishes silently. */
+export function getFailedCount(): number {
+  const db = getDb();
+  const row = db.getFirstSync<{ count: number }>(`SELECT COUNT(*) as count FROM sync_dead_letter`);
+  return row?.count ?? 0;
+}
+
+/**
+ * 4xx statuses that do NOT mean "this request is wrong": the request itself may be fine and
+ * succeed later (expired login 401, timeout 408, too early 425, rate limit 429). status 0 = no
+ * connection / timeout. Everything else in 4xx (400, 402, 403, 404, 409, 422 ...) is permanent.
+ */
+const RETRY_LATER_STATUSES = new Set([0, 401, 408, 425, 429]);
+
+function isPermanentFailure(err: unknown): boolean {
+  const status = Number((err as { statusCode?: number } | null)?.statusCode ?? 0);
+  return status >= 400 && status < 500 && !RETRY_LATER_STATUSES.has(status);
+}
+
 let syncing = false;
 
 /**
  * Replays the queue in FIFO order (created_at ASC) — order matters, e.g.
  * a job card must reach the server before an item-add mutation targeting
- * it can succeed. Stops and preserves remaining queue entries on the
- * first failure that looks like "still offline" (network error), but
- * drops (with a logged last_error) mutations that fail with a definitive
- * 4xx from the server — retrying a 400 forever would never succeed and
- * would block everything queued behind it.
+ * it can succeed. Stops and preserves the remaining queue on the first
+ * failure that may pass later (no connection, expired login, server down,
+ * rate limit). A definitive refusal (e.g. 400/402/409) is moved to
+ * sync_dead_letter with the error, so it no longer blocks the queue behind
+ * it but is never lost. Replaying a job card create is safe because the
+ * queued body carries its client_request_id.
  */
 export async function processSyncQueue(): Promise<{ processed: number; failed: number }> {
   if (syncing) return { processed: 0, failed: 0 };
@@ -60,8 +80,8 @@ export async function processSyncQueue(): Promise<{ processed: number; failed: n
 
   try {
     const db = getDb();
-    const rows = db.getAllSync<{ id: string; entity_type: EntityType; payload: string; attempts: number }>(
-      `SELECT id, entity_type, payload, attempts FROM sync_queue ORDER BY created_at ASC`,
+    const rows = db.getAllSync<{ id: string; entity_type: EntityType; payload: string; created_at: string; attempts: number }>(
+      `SELECT id, entity_type, payload, created_at, attempts FROM sync_queue ORDER BY created_at ASC`,
     );
 
     for (const row of rows) {
@@ -72,16 +92,18 @@ export async function processSyncQueue(): Promise<{ processed: number; failed: n
         processed++;
       } catch (err) {
         const message = (err as Error).message ?? 'unknown error';
-        const isClientError = /^4\d\d/.test(String((err as any).statusCode ?? ''));
 
-        if (isClientError) {
-          // Won't succeed on retry — drop it, but keep the error visible
-          // for support/debugging rather than silently discarding.
+        if (isPermanentFailure(err)) {
+          const e = err as { statusCode?: number; code?: string };
+          db.runSync(
+            `INSERT OR REPLACE INTO sync_dead_letter (id, entity_type, payload, created_at, failed_at, status_code, error_code, error_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [row.id, row.entity_type, row.payload, row.created_at, new Date().toISOString(), e.statusCode ?? null, e.code ?? null, message],
+          );
           db.runSync(`DELETE FROM sync_queue WHERE id = ?`, [row.id]);
           failed++;
         } else {
           db.runSync(`UPDATE sync_queue SET attempts = attempts + 1, last_error = ? WHERE id = ?`, [message, row.id]);
-          break; // stop here, likely still offline or server is down — preserve order for the rest
+          break; // stop here, likely still offline / logged out / server down — preserve order for the rest
         }
       }
     }
