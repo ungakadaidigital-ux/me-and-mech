@@ -107,6 +107,26 @@ export class JobCardRepository extends BaseRepository<JobCard, JobCardInsert, Jo
     return { customerNames, vehicleNumbers };
   }
 
+  /**
+   * Total of each job card's items, in whole paise, for a page of job cards (one batched query).
+   * The ids come from job cards of the caller's own workshop; RLS on the child table still applies.
+   */
+  async findTotals(jobCardIds: string[]): Promise<Map<string, number>> {
+    const totals = new Map<string, number>();
+    const ids = [...new Set(jobCardIds)];
+    if (ids.length === 0) return totals;
+
+    const { data, error } = await this.client.from('job_card_items').select('job_card_id, quantity, rate').in('job_card_id', ids);
+    if (error) throw error;
+    for (const row of data ?? []) {
+      const paise = Math.round(Number(row.quantity) * Number(row.rate) * 100);
+      if (!Number.isFinite(paise)) continue;
+      const id = row.job_card_id as string;
+      totals.set(id, (totals.get(id) ?? 0) + paise);
+    }
+    return totals;
+  }
+
   async addItem(item: JobCardItemInsert): Promise<JobCardItem> {
     const { data, error } = await this.client.from('job_card_items').insert(item).select().single();
     if (error) throw error;
