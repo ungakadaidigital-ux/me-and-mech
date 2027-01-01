@@ -9,10 +9,12 @@ export interface PaginatedResult<T> {
 }
 
 /**
- * A row of GET /jobs. customerName / vehicleNumber are display labels added by the backend list();
+ * A row of GET /jobs. customerName / vehicleNumber / totalAmount are display labels added by the backend list();
  * they are null (or absent on an older backend) when the lookup failed, and absent on locally saved offline rows.
+ * totalAmount is a money string such as "850.00".
  */
 export type JobCardListItem = JobCard & {
   customerName?: string | null;
   vehicleNumber?: string | null;
+  totalAmount?: string | null;
 };
