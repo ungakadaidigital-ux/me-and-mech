@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/authenticate';
 import { attachRepositories } from '../../middleware/attach-repositories';
 import { asyncHandler } from '../../middleware/error-handler';
+import { istDayStart } from './ist-day';
 
 export const reportsRouter = Router();
 
@@ -16,6 +17,19 @@ reportsRouter.get(
   attachRepositories,
   asyncHandler(async (req, res) => {
     const data = await req.repos.reports.revenueSummary(req.auth!.workshopId, sinceParam(req));
+    res.json({ success: true, data });
+  }),
+);
+
+// Home screen: one request for today's counts, today's collection, pending dues and 30-day revenue.
+reportsRouter.get(
+  '/reports/dashboard',
+  authenticate,
+  attachRepositories,
+  asyncHandler(async (req, res) => {
+    const todayStart = istDayStart().toISOString();
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const data = await req.repos.reports.dashboardSummary(req.auth!.workshopId, todayStart, since);
     res.json({ success: true, data });
   }),
 );
