@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { summariseMoney, formatPaise, type InvoiceMoneyRow } from '../../src/modules/reports/money-summary';
+import { summariseMoney, formatPaise, sumPaidSince, type InvoiceMoneyRow } from '../../src/modules/reports/money-summary';
 
 const row = (status: string, amounts: Array<number | string | null>, paidAt: string | null = null): InvoiceMoneyRow => ({
   payment_status: status,
@@ -44,5 +44,23 @@ describe('summariseMoney', () => {
   it('formats paise with two decimals', () => {
     expect(formatPaise(40500)).toBe('405.00');
     expect(formatPaise(5)).toBe('0.05');
+  });
+});
+
+describe('sumPaidSince', () => {
+  const since = Date.parse('2026-12-27T18:30:00Z');
+
+  it('counts only invoices paid at or after the cut-off, whatever the timestamp format', () => {
+    const rows = [
+      row('PAID', [100], '2026-12-27T18:30:00+00:00'), // exactly at the cut-off: counted
+      row('PAID', [50], '2026-12-28T09:00:00.000Z'), // after: counted
+      row('PAID', [999], '2026-12-27T18:29:59Z'), // before: not counted
+      row('PAID', [777], null), // no paid_at: not counted
+    ];
+    expect(sumPaidSince(rows, since)).toBe('150.00');
+  });
+
+  it('is 0.00 when nothing was paid in the period', () => {
+    expect(sumPaidSince([], since)).toBe('0.00');
   });
 });
