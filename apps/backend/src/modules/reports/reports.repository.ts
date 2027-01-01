@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { summariseMoney, type InvoiceMoneyRow } from './money-summary';
+import { summariseMoney, sumPaidSince, type InvoiceMoneyRow } from './money-summary';
 
 /** PostgREST returns at most 1000 rows per request; money sums must never silently stop at that limit. */
 const PAGE_SIZE = 1000;
@@ -29,11 +29,11 @@ export class ReportsRepository {
 
   /**
    * Real money from the invoices' own line items (invoices has no total column):
-   *  - revenue: invoices PAID with paid_at inside the window
-   *  - pending: every invoice not fully paid (any age)
+   *  - paid rows: invoices PAID with paid_at inside the window
+   *  - unpaid rows: every invoice not fully paid (any age)
    * Until the payments table exists (migration 039) a "paid" invoice counts as fully paid.
    */
-  async revenueSummary(workshopId: string, sinceIso: string) {
+  private async fetchMoneyRows(workshopId: string, sinceIso: string) {
     const select = 'payment_status, paid_at, invoice_line_items(amount)';
 
     const paidRows = await fetchAllPages<InvoiceMoneyRow>(
@@ -59,7 +59,58 @@ export class ReportsRepository {
           .range(from, to) as unknown as PromiseLike<{ data: InvoiceMoneyRow[] | null; error: unknown }>,
     );
 
+    return { paidRows, unpaidRows };
+  }
+
+  async revenueSummary(workshopId: string, sinceIso: string) {
+    const { paidRows, unpaidRows } = await this.fetchMoneyRows(workshopId, sinceIso);
     return summariseMoney(paidRows, unpaidRows);
+  }
+
+  /**
+   * Everything the home screen needs in ONE request (the staging host is slow to wake; fewer round trips):
+   *  - todayJobs: job cards created since today's IST midnight
+   *  - openJobs: draft + in_progress job cards (any age)
+   *  - completedToday: invoices created today (a job is finished when it is billed)
+   *  - collectionToday: totals of invoices paid today
+   *  - pendingCount / pendingAmount: invoices not fully paid
+   *  - revenue30Amount: totals of invoices paid in the window
+   * todayStartIso must not be earlier than sinceIso's window start (the route guarantees this).
+   */
+  async dashboardSummary(workshopId: string, todayStartIso: string, sinceIso: string) {
+    const [jobsToday, openJobs, billsToday, rows] = await Promise.all([
+      this.client
+        .from('job_cards')
+        .select('id', { count: 'exact', head: true })
+        .eq('workshop_id', workshopId)
+        .gte('created_at', todayStartIso),
+      this.client
+        .from('job_cards')
+        .select('id', { count: 'exact', head: true })
+        .eq('workshop_id', workshopId)
+        .in('status', ['draft', 'in_progress']),
+      this.client
+        .from('invoices')
+        .select('id', { count: 'exact', head: true })
+        .eq('workshop_id', workshopId)
+        .gte('created_at', todayStartIso),
+      this.fetchMoneyRows(workshopId, sinceIso),
+    ]);
+
+    for (const result of [jobsToday, openJobs, billsToday]) {
+      if (result.error) throw result.error;
+    }
+
+    const money = summariseMoney(rows.paidRows, rows.unpaidRows);
+    return {
+      todayJobs: jobsToday.count ?? 0,
+      openJobs: openJobs.count ?? 0,
+      completedToday: billsToday.count ?? 0,
+      collectionToday: sumPaidSince(rows.paidRows, Date.parse(todayStartIso)),
+      pendingCount: money.pendingCount,
+      pendingAmount: money.pendingAmount,
+      revenue30Amount: money.revenueAmount,
+    };
   }
 
   async jobCardCounts(workshopId: string, sinceIso: string) {
