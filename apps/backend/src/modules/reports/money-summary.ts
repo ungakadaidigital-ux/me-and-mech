@@ -48,3 +48,15 @@ export function summariseMoney(paidRows: InvoiceMoneyRow[], unpaidRows: InvoiceM
     pendingAmount: formatPaise(pendingPaise),
   };
 }
+
+/**
+ * Total of the paid invoices whose paid_at is at or after sinceMs. Timestamps are parsed as dates,
+ * never compared as text (PostgREST returns "+00:00" while toISOString() returns "Z").
+ */
+export function sumPaidSince(paidRows: InvoiceMoneyRow[], sinceMs: number): string {
+  const paise = paidRows.reduce((sum, row) => {
+    const paidMs = row.paid_at ? Date.parse(row.paid_at) : NaN;
+    return Number.isFinite(paidMs) && paidMs >= sinceMs ? sum + invoiceTotalPaise(row) : sum;
+  }, 0);
+  return formatPaise(paise);
+}
