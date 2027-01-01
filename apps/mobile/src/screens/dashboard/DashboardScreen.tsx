@@ -1,13 +1,14 @@
-import React, { useEffect } from 'react';
-import { View, StyleSheet, ScrollView, RefreshControl } from 'react-native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { View, StyleSheet, ScrollView, RefreshControl, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../navigation/types';
 import { TamilText, Button, Card, AmountDisplay, LoadingSkeleton, OfflineBanner } from '../../components';
 import { Colors, Spacing } from '../../theme/tokens';
-import { useWorkshop, useRevenueReport, useRegisterPushToken } from '../../api/hooks/useWorkshop';
+import { useWorkshop, useRegisterPushToken } from '../../api/hooks/useWorkshop';
 import { useJobCards } from '../../api/hooks/useJobCards';
+import { useDashboardSummary } from '../../api/hooks/useDashboard';
 import { useNetworkStatus } from '../../offline/useNetworkStatus';
 import { getPendingCount } from '../../offline/sync';
 import { getPushToken } from '../../push/registerPush';
@@ -15,25 +16,41 @@ import { JobCardRow } from '../jobs/JobCardRow';
 
 const UI_TEXT = {
   brandLine: 'Me & Mech · Workshop OS',
-  greeting: (ownerName: string) => `வணக்கம், ${ownerName}`,
   trialBanner: '30 நாள் சிறப்பு இலவச அனுபவம் — எல்லா வசதிகளையும் பயன்படுத்துங்கள்',
   pendingSync: (count: number) => `${count} மாற்றங்கள் இணையத்தில் சேரக் காத்திருக்கின்றன`,
-  pendingBills: 'நிலுவை பில்கள்',
+  todayJobs: 'இன்றைய வேலைகள்',
+  openJobs: 'நிலுவையில் உள்ளவை',
+  completedToday: 'இன்று முடிந்தவை',
+  collectionToday: 'இன்றைய வசூல்',
+  dues: 'வர வேண்டிய தொகை',
   billsUnit: 'பில்',
-  revenue30Days: '30 நாள் வருமானம்',
   newJobCard: '+ புதிய வேலை அட்டை',
-  recentJobs: 'சமீபத்திய வேலைகள்',
+  recentJobs: 'சமீபத்திய வேலை அட்டைகள்',
   noRecentJobs: 'இன்னும் வேலைகள் இல்லை',
   newCustomerVehicle: '+ புதிய வாடிக்கையாளர் / வண்டி',
+  voiceHint: 'பேசி வேலை அட்டை உருவாக்கவும்',
   unavailable: '—',
 } as const;
+
+type Tone = 'normal' | 'warning' | 'highlight';
+
+function MetricCard({ label, tone = 'normal', children }: { label: string; tone?: Tone; children: React.ReactNode }) {
+  return (
+    <Card style={[styles.metricCard, tone === 'warning' && styles.metricWarning, tone === 'highlight' && styles.metricHighlight]}>
+      <TamilText variant="caption" color={tone === 'warning' ? Colors.warning : Colors.textSecondary}>
+        {label}
+      </TamilText>
+      {children}
+    </Card>
+  );
+}
 
 export function DashboardScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { isOffline } = useNetworkStatus();
   const { data: workshop, isLoading: workshopLoading, refetch: refetchWorkshop } = useWorkshop();
   const { data: jobCards, isLoading: jobsLoading, refetch: refetchJobs } = useJobCards();
-  const { data: revenue, isError: revenueError, refetch: refetchRevenue } = useRevenueReport(30);
+  const { data: summary, isError: summaryError, refetch: refetchSummary } = useDashboardSummary();
   const registerPushToken = useRegisterPushToken();
 
   useEffect(() => {
@@ -45,18 +62,32 @@ export function DashboardScreen() {
     });
   }, []);
 
+  // Coming back to the home tab (e.g. after saving a job card) must show fresh numbers; the first
+  // focus is skipped because the queries above already load on mount.
+  const firstFocus = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      if (firstFocus.current) {
+        firstFocus.current = false;
+        return;
+      }
+      refetchSummary();
+      refetchJobs();
+    }, [refetchSummary, refetchJobs]),
+  );
+
   const pendingCount = getPendingCount();
   const recentJobs = jobCards?.items.slice(0, 5) ?? [];
 
   const onRefresh = () => {
     refetchWorkshop();
     refetchJobs();
-    refetchRevenue();
+    refetchSummary();
   };
 
-  // The numbers come from the server (real invoice totals). Until they arrive show a skeleton,
-  // and if they cannot be loaded show a dash instead of a spinner that never ends.
-  const moneyLoading = !revenue && !revenueError;
+  // Numbers come from the server. Until they arrive show a skeleton; if they cannot be loaded show a dash.
+  const numbersLoading = !summary && !summaryError;
+  const count = (value: number | undefined) => (value === undefined ? UI_TEXT.unavailable : String(value));
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -65,25 +96,16 @@ export function DashboardScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={false} onRefresh={onRefresh} />}
       >
-        <View style={styles.headerBlock}>
-          <TamilText variant="caption" color={Colors.textSecondary}>
+        <Card style={styles.headerCard}>
+          <TamilText variant="caption" color={Colors.primary}>
             {UI_TEXT.brandLine}
           </TamilText>
           {workshopLoading ? (
-            <LoadingSkeleton width="70%" height={28} />
+            <LoadingSkeleton width="70%" height={24} />
           ) : (
-            <>
-              <TamilText variant="heading1" style={styles.greeting}>
-                {UI_TEXT.greeting(workshop?.ownerName ?? '')}
-              </TamilText>
-              {workshop?.shopName ? (
-                <TamilText variant="body2" color={Colors.textSecondary}>
-                  {workshop.shopName}
-                </TamilText>
-              ) : null}
-            </>
+            <TamilText variant="heading2">{workshop?.shopName ?? ''}</TamilText>
           )}
-        </View>
+        </Card>
 
         {workshop?.subscriptionStatus === 'trial' && (
           <Card style={styles.trialCard}>
@@ -101,46 +123,56 @@ export function DashboardScreen() {
           </Card>
         )}
 
-        <View style={styles.statsRow}>
-          <Card style={styles.statCard}>
-            <TamilText variant="caption" color={Colors.textSecondary}>
-              {UI_TEXT.pendingBills}
-            </TamilText>
-            {moneyLoading ? (
-              <LoadingSkeleton width={60} height={24} />
-            ) : revenue ? (
-              <>
-                <TamilText variant="heading2">
-                  {revenue.pendingCount} {UI_TEXT.billsUnit}
-                </TamilText>
-                {revenue.pendingAmount !== undefined ? (
-                  <AmountDisplay amount={revenue.pendingAmount} size="small" color={Colors.warning} />
-                ) : null}
-              </>
+        <View style={styles.grid}>
+          <MetricCard label={UI_TEXT.todayJobs}>
+            {numbersLoading ? <LoadingSkeleton width={40} height={28} /> : <TamilText variant="heading1">{count(summary?.todayJobs)}</TamilText>}
+          </MetricCard>
+          <MetricCard label={UI_TEXT.openJobs} tone="warning">
+            {numbersLoading ? (
+              <LoadingSkeleton width={40} height={28} />
             ) : (
-              <TamilText variant="heading2">{UI_TEXT.unavailable}</TamilText>
+              <TamilText variant="heading1" color={Colors.warning}>
+                {count(summary?.openJobs)}
+              </TamilText>
             )}
-          </Card>
-          <Card style={styles.statCard}>
-            <TamilText variant="caption" color={Colors.textSecondary}>
-              {UI_TEXT.revenue30Days}
-            </TamilText>
-            {moneyLoading ? (
-              <LoadingSkeleton width={60} height={24} />
-            ) : revenue?.revenueAmount !== undefined ? (
-              <AmountDisplay amount={revenue.revenueAmount} size="small" />
+          </MetricCard>
+          <MetricCard label={UI_TEXT.completedToday}>
+            {numbersLoading ? <LoadingSkeleton width={40} height={28} /> : <TamilText variant="heading1">{count(summary?.completedToday)}</TamilText>}
+          </MetricCard>
+          <MetricCard label={UI_TEXT.collectionToday} tone="highlight">
+            {numbersLoading ? (
+              <LoadingSkeleton width={60} height={28} />
+            ) : summary ? (
+              <AmountDisplay amount={summary.collectionToday} size="small" />
             ) : (
-              <TamilText variant="heading2">{UI_TEXT.unavailable}</TamilText>
+              <TamilText variant="heading1">{UI_TEXT.unavailable}</TamilText>
             )}
-          </Card>
+          </MetricCard>
         </View>
 
-        <Button
-          label={UI_TEXT.newJobCard}
-          onPress={() => navigation.navigate('NewJobCard')}
-          fullWidth
-          style={styles.newJobButton}
-        />
+        <Card style={styles.duesCard}>
+          <View style={styles.duesRow}>
+            <View>
+              <TamilText variant="caption" color={Colors.textSecondary}>
+                {UI_TEXT.dues}
+              </TamilText>
+              {summary ? (
+                <TamilText variant="caption" color={Colors.textSecondary}>
+                  {summary.pendingCount} {UI_TEXT.billsUnit}
+                </TamilText>
+              ) : null}
+            </View>
+            {numbersLoading ? (
+              <LoadingSkeleton width={80} height={24} />
+            ) : summary ? (
+              <AmountDisplay amount={summary.pendingAmount} size="small" color={Colors.warning} />
+            ) : (
+              <TamilText variant="heading2">{UI_TEXT.unavailable}</TamilText>
+            )}
+          </View>
+        </Card>
+
+        <Button label={UI_TEXT.newJobCard} onPress={() => navigation.navigate('NewJobCard')} fullWidth style={styles.newJobButton} />
 
         <TamilText variant="heading2" style={styles.sectionTitle}>
           {UI_TEXT.recentJobs}
@@ -152,17 +184,24 @@ export function DashboardScreen() {
             <TamilText variant="body2" color={Colors.textSecondary} style={styles.emptyText}>
               {UI_TEXT.noRecentJobs}
             </TamilText>
-            <Button
-              label={UI_TEXT.newCustomerVehicle}
-              onPress={() => navigation.navigate('NewJobCard')}
-              fullWidth
-            />
+            <Button label={UI_TEXT.newCustomerVehicle} onPress={() => navigation.navigate('NewJobCard')} fullWidth />
           </Card>
         ) : (
           recentJobs.map((job) => (
             <JobCardRow key={job.id} job={job} onPress={() => navigation.navigate('JobCardDetail', { jobCardId: job.id })} />
           ))
         )}
+
+        <Card style={styles.voiceBar}>
+          <TamilText variant="body2" color={Colors.textSecondary} style={styles.voiceHint}>
+            {UI_TEXT.voiceHint}
+          </TamilText>
+          <Pressable onPress={() => navigation.navigate('VoiceBilling')} style={styles.micButton} accessibilityLabel={UI_TEXT.voiceHint}>
+            <TamilText variant="body1" color="#FFFFFF">
+              🎙️
+            </TamilText>
+          </Pressable>
+        </Card>
       </ScrollView>
     </SafeAreaView>
   );
@@ -171,14 +210,20 @@ export function DashboardScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.md, paddingBottom: Spacing.xl },
-  headerBlock: { marginBottom: Spacing.md },
-  greeting: { marginTop: 2 },
+  headerCard: { marginBottom: Spacing.sm },
   trialCard: { backgroundColor: '#FFF3E0', marginBottom: Spacing.sm },
   syncCard: { backgroundColor: '#FFF8E1', marginBottom: Spacing.sm },
-  statsRow: { flexDirection: 'row', gap: Spacing.sm, marginVertical: Spacing.md },
-  statCard: { flex: 1 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginVertical: Spacing.sm },
+  metricCard: { flexBasis: '47%', flexGrow: 1 },
+  metricWarning: { borderWidth: 1, borderColor: Colors.warning },
+  metricHighlight: { backgroundColor: '#FFF3E0' },
+  duesCard: { marginBottom: Spacing.md },
+  duesRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   newJobButton: { marginBottom: Spacing.lg },
   sectionTitle: { marginBottom: Spacing.sm },
   emptyCard: { marginBottom: Spacing.sm, gap: Spacing.sm },
   emptyText: { marginBottom: Spacing.xs },
+  voiceBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: Spacing.sm },
+  voiceHint: { flex: 1 },
+  micButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
 });
