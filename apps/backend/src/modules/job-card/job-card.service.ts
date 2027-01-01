@@ -2,6 +2,7 @@ import type { Repositories } from '../../db/repository-factory';
 import type { JobCardStatus } from '@me-and-mech/shared';
 import { ValidationError, NotFoundError } from '../../lib/errors';
 import { logger } from '../../lib/logger';
+import { formatPaise } from '../reports/money-summary';
 import type { CreateJobCardInput, AddJobCardItemInput } from './job-card.validation';
 
 /**
@@ -26,8 +27,9 @@ export class JobCardService {
   constructor(private readonly repos: Repositories) {}
 
   /**
-   * Each row also carries customerName and vehicleNumber so list screens can show who/which vehicle.
-   * Additive fields only. A failed label lookup must never break the list itself: rows then carry null.
+   * Each row also carries customerName, vehicleNumber and totalAmount (string, e.g. "850.00") so list
+   * screens can show who/which vehicle/how much. Additive fields only. A failed lookup must never break
+   * the list itself: the affected fields are then null.
    */
   async list(workshopId: string, page: number, limit: number) {
     const result = await this.repos.jobCards.findMany(workshopId, { page, limit, orderBy: { column: 'created_at', ascending: false } });
@@ -43,12 +45,20 @@ export class JobCardService {
       logger.warn({ err: (err as Error).message }, 'Job card list label lookup failed');
     }
 
+    let totals: Map<string, number> | null = null;
+    try {
+      totals = await this.repos.jobCards.findTotals(result.items.map((j) => j.id));
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, 'Job card list totals lookup failed');
+    }
+
     return {
       ...result,
       items: result.items.map((j) => ({
         ...j,
         customerName: labels?.customerNames.get(j.customerId) ?? null,
         vehicleNumber: labels?.vehicleNumbers.get(j.vehicleId) ?? null,
+        totalAmount: totals ? formatPaise(totals.get(j.id) ?? 0) : null,
       })),
     };
   }
