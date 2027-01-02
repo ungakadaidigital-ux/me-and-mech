@@ -1,8 +1,9 @@
 import React from 'react';
+import { StyleSheet, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Text } from 'react-native';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
+
 import type { MainTabParamList } from './types';
-import { Colors } from '../theme/tokens';
 import { DashboardScreen } from '../screens/dashboard/DashboardScreen';
 import { JobListScreen } from '../screens/jobs/JobListScreen';
 import { CustomerListScreen } from '../screens/customers/CustomerListScreen';
@@ -11,29 +12,210 @@ import { SettingsScreen } from '../screens/settings/SettingsScreen';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-const TAB_ICONS: Record<keyof MainTabParamList, string> = {
-  Dashboard: '🏠',
-  Jobs: '🔧',
-  Customers: '👥',
-  Reports: '📊',
-  Settings: '⚙️',
+const TAB_COLORS = {
+  active: '#A88434',
+  inactive: '#5F6272',
+  background: '#FFFFFF',
+  border: '#E7DFD2',
+  activeBackground: 'rgba(168, 132, 52, 0.12)',
 };
+
+interface TabIconProps {
+  name: keyof MainTabParamList;
+  color: string;
+  focused: boolean;
+}
+
+function TabIcon({ name, color, focused }: TabIconProps) {
+  const renderIcon = () => {
+    switch (name) {
+      case 'Dashboard':
+        return (
+          <>
+            <Path d="M3 10.5 12 3l9 7.5" />
+            <Path d="M5 9v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" />
+            <Path d="M9 21v-8h6v8" />
+          </>
+        );
+
+      case 'Jobs':
+        return (
+          <>
+            <Path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3" />
+            <Rect x={9} y={2} width={6} height={5} rx={1.5} />
+            <Path d="m8 13 1.5 1.5L12 12" />
+            <Path d="M14 13h3M8 18h9" />
+          </>
+        );
+
+      case 'Customers':
+        return (
+          <>
+            <Circle cx={9} cy={8} r={3} />
+            <Path d="M3 21v-2a6 6 0 0 1 12 0v2" />
+            <Path d="M16 5a3 3 0 0 1 0 6" />
+            <Path d="M21 21v-2a6 6 0 0 0-4-5.65" />
+          </>
+        );
+
+      case 'Reports':
+        return (
+          <>
+            <Rect x={3} y={3} width={18} height={18} rx={3} />
+            <Path d="M7 16v-3M12 16V8M17 16v-5" />
+          </>
+        );
+
+      case 'Settings':
+        return (
+          <>
+            <Path
+              d={
+                'm9.5 3-.6 2.2-1.6.9-2.2-.6-2.5 4.3 ' +
+                '1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 ' +
+                '1.6.9.6 2.2h5l.6-2.2 1.6-.9 2.2.6 ' +
+                '2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3 ' +
+                '-2.2.6-1.6-.9L14.5 3z'
+              }
+            />
+            <Circle cx={12} cy={12} r={3} />
+          </>
+        );
+
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <View
+      accessible={false}
+      style={[
+        styles.iconContainer,
+        focused && styles.iconContainerActive,
+      ]}
+    >
+      <Svg
+        width={23}
+        height={23}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {renderIcon()}
+      </Svg>
+    </View>
+  );
+}
 
 export function MainTabNavigator() {
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: Colors.primary,
-        tabBarInactiveTintColor: Colors.textSecondary,
-        tabBarIcon: () => <Text style={{ fontSize: 20 }}>{TAB_ICONS[route.name]}</Text>,
+        tabBarShowLabel: true,
+        tabBarLabelPosition: 'below-icon',
+        tabBarHideOnKeyboard: true,
+
+        tabBarActiveTintColor: TAB_COLORS.active,
+        tabBarInactiveTintColor: TAB_COLORS.inactive,
+
+        tabBarStyle: styles.tabBar,
+        tabBarItemStyle: styles.tabBarItem,
+        tabBarLabelStyle: styles.tabBarLabel,
+
+        tabBarIcon: ({ color, focused }) => (
+          <TabIcon
+            name={route.name}
+            color={color}
+            focused={focused}
+          />
+        ),
       })}
     >
-      <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ tabBarLabel: 'முகப்பு' }} />
-      <Tab.Screen name="Jobs" component={JobListScreen} options={{ tabBarLabel: 'வேலைகள்' }} />
-      <Tab.Screen name="Customers" component={CustomerListScreen} options={{ tabBarLabel: 'வாடிக்கையாளர்கள்' }} />
-      <Tab.Screen name="Reports" component={ReportsScreen} options={{ tabBarLabel: 'அறிக்கைகள்' }} />
-      <Tab.Screen name="Settings" component={SettingsScreen} options={{ tabBarLabel: 'அமைப்புகள்' }} />
+      <Tab.Screen
+        name="Dashboard"
+        component={DashboardScreen}
+        options={{
+          tabBarLabel: 'முகப்பு',
+          tabBarAccessibilityLabel: 'முகப்பு',
+        }}
+      />
+
+      <Tab.Screen
+        name="Jobs"
+        component={JobListScreen}
+        options={{
+          tabBarLabel: 'வேலைகள்',
+          tabBarAccessibilityLabel: 'வேலைகள்',
+        }}
+      />
+
+      <Tab.Screen
+        name="Customers"
+        component={CustomerListScreen}
+        options={{
+          tabBarLabel: 'வாடிக்கையாளர்',
+          tabBarAccessibilityLabel: 'வாடிக்கையாளர்கள்',
+        }}
+      />
+
+      <Tab.Screen
+        name="Reports"
+        component={ReportsScreen}
+        options={{
+          tabBarLabel: 'அறிக்கைகள்',
+          tabBarAccessibilityLabel: 'அறிக்கைகள்',
+        }}
+      />
+
+      <Tab.Screen
+        name="Settings"
+        component={SettingsScreen}
+        options={{
+          tabBarLabel: 'அமைப்புகள்',
+          tabBarAccessibilityLabel: 'அமைப்புகள்',
+        }}
+      />
     </Tab.Navigator>
   );
 }
+
+const styles = StyleSheet.create({
+  tabBar: {
+    backgroundColor: TAB_COLORS.background,
+    borderTopColor: TAB_COLORS.border,
+    borderTopWidth: 1,
+    elevation: 0,
+    shadowOpacity: 0,
+  },
+
+  tabBarItem: {
+    paddingTop: 3,
+    paddingBottom: 2,
+  },
+
+  tabBarLabel: {
+    fontSize: 10,
+    fontWeight: '500',
+    marginTop: 1,
+    marginHorizontal: 0,
+    includeFontPadding: false,
+  },
+
+  iconContainer: {
+    width: 42,
+    height: 29,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
+
+  iconContainerActive: {
+    backgroundColor: TAB_COLORS.activeBackground,
+  },
+});
