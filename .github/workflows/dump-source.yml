@@ -87,5 +87,11 @@ jobs:
               for f in $(git ls-files 'apps/mobile/src/api/hooks/*' 'apps/mobile/src/screens/reports/*' 'apps/mobile/src/screens/invoice/*'); do show "$f"; done
               echo "--- trial mentions ---"; grep -rl "trial" apps/backend/src || true
               ;;
+              theme-scan)
+              show apps/mobile/src/theme/tokens.ts apps/mobile/app.config.js apps/mobile/app.json
+              for f in $(git ls-files 'apps/mobile/src/components/*'); do show "$f"; done
+              echo "--- hard-coded colors outside tokens ---"
+              grep -rnE "#[0-9A-Fa-f]{3,8}\b|rgba?\(" apps/mobile/src apps/mobile/App.tsx | grep -v "theme/tokens.ts" || true
+              ;;
             *) echo "unknown group: $GROUP"; exit 1 ;;
           esac
