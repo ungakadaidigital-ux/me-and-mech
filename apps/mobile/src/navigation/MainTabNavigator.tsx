@@ -4,6 +4,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import type { MainTabParamList } from './types';
+import { Colors } from '../theme/tokens';
 import { DashboardScreen } from '../screens/dashboard/DashboardScreen';
 import { JobListScreen } from '../screens/jobs/JobListScreen';
 import { CustomerListScreen } from '../screens/customers/CustomerListScreen';
@@ -12,13 +13,21 @@ import { SettingsScreen } from '../screens/settings/SettingsScreen';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
+// Corporate tab bar. Colours come from the design tokens (same values as before); the border and the
+// active highlight are specific to the tab bar and stay here.
 const TAB_COLORS = {
-  active: '#A88434',
-  inactive: '#5F6272',
-  background: '#FFFFFF',
+  active: Colors.primary, // #A88434 — gold (icons)
+  inactive: Colors.textSecondary, // #5F6272
+  background: Colors.surface, // #FFFFFF
   border: '#E7DFD2',
   activeBackground: 'rgba(168, 132, 52, 0.12)',
 };
+
+// Easy to tune after testing on a real phone:
+//  - LABEL_SIZE: 10 is the chosen design; the design guide's minimum for Tamil text is 11-12.
+//  - ACTIVE_LABEL_COLOR: gold on white is about 3.5:1; Colors.primaryDark (#8C6D2A) is about 4.8:1.
+const LABEL_SIZE = 10;
+const ACTIVE_LABEL_COLOR = TAB_COLORS.active;
 
 interface TabIconProps {
   name: keyof MainTabParamList;
@@ -120,17 +129,18 @@ export function MainTabNavigator() {
         tabBarLabelPosition: 'below-icon',
         tabBarHideOnKeyboard: true,
 
-        tabBarActiveTintColor: TAB_COLORS.active,
+        tabBarActiveTintColor: ACTIVE_LABEL_COLOR,
         tabBarInactiveTintColor: TAB_COLORS.inactive,
 
         tabBarStyle: styles.tabBar,
         tabBarItemStyle: styles.tabBarItem,
         tabBarLabelStyle: styles.tabBarLabel,
 
+        // The icon keeps the gold tint even if the active label colour is changed above.
         tabBarIcon: ({ color, focused }) => (
           <TabIcon
             name={route.name}
-            color={color}
+            color={focused ? TAB_COLORS.active : color}
             focused={focused}
           />
         ),
@@ -199,11 +209,12 @@ const styles = StyleSheet.create({
   },
 
   tabBarLabel: {
-    fontSize: 10,
-    fontWeight: '500',
+    // Tamil text must use Noto Sans Tamil (design-token rule); only the 400 and 700 weights are loaded.
+    fontFamily: 'NotoSansTamil_400Regular',
+    fontSize: LABEL_SIZE,
     marginTop: 1,
     marginHorizontal: 0,
-    includeFontPadding: false,
+    includeFontPadding: false, // if Tamil marks look clipped on a device, remove this line
   },
 
   iconContainer: {
