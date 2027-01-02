@@ -11,7 +11,7 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
       accessibilityRole="button"
       accessibilityState={{ selected }}
     >
-      <TamilText variant="body2" color={selected ? '#FFFFFF' : Colors.textPrimary}>
+      <TamilText variant="body2" color={selected ? Colors.onPrimary : Colors.textPrimary}>
         {label}
       </TamilText>
     </Pressable>
