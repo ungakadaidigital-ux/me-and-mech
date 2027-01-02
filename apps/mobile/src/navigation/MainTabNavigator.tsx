@@ -170,6 +170,7 @@ export function MainTabNavigator() {
         options={{
           tabBarLabel: 'வாடிக்கையாளர்',
           tabBarAccessibilityLabel: 'வாடிக்கையாளர்கள்',
+          tabBarItemStyle: [styles.tabBarItem, styles.tabBarItemWide],
         }}
       />
 
@@ -208,6 +209,11 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
 
+    // The Customers label is the longest; it gets more width so it is not cut to "வாடிக்கை…". Font size is unchanged.
+  tabBarItemWide: {
+    flex: 1.5,
+  },
+  
   tabBarLabel: {
     // Tamil text must use Noto Sans Tamil (design-token rule); only the 400 and 700 weights are loaded.
     fontFamily: 'NotoSansTamil_400Regular',
