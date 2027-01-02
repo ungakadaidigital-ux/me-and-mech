@@ -411,7 +411,7 @@ export function NewJobCardScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.md },
-  notice: { marginBottom: Spacing.md, backgroundColor: '#FFF8E1' },
+  notice: { marginBottom: Spacing.md, backgroundColor: Colors.surfaceTint },
   sectionTitle: { marginVertical: Spacing.sm },
   hint: { marginBottom: Spacing.sm },
   itemCard: { marginBottom: Spacing.sm },
