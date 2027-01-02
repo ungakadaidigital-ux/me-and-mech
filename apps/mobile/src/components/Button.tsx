@@ -34,7 +34,7 @@ export function Button({ label, onPress, variant = 'primary', loading = false, d
       accessibilityState={{ disabled: isDisabled }}
     >
       {loading ? (
-        <ActivityIndicator color={variant === 'ghost' || variant === 'secondary' ? Colors.primary : '#FFFFFF'} />
+        <ActivityIndicator color={textColor[variant]} />
       ) : (
         <TamilText variant="body1" color={textColor[variant]} style={styles.label}>
           {label}
@@ -66,9 +66,10 @@ const variantStyles: Record<Variant, ViewStyle> = {
   ghost: { backgroundColor: 'transparent' },
 };
 
+// Text on gold is ink navy (legible in sunlight); gold-coloured text uses the darker tone.
 const textColor: Record<Variant, string> = {
-  primary: '#FFFFFF',
-  secondary: Colors.primary,
+  primary: Colors.onPrimary,
+  secondary: Colors.primaryDark,
   destructive: '#FFFFFF',
-  ghost: Colors.primary,
+  ghost: Colors.primaryDark,
 };
