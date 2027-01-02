@@ -7,7 +7,7 @@ export function OfflineBanner({ visible }: { visible: boolean }) {
   if (!visible) return null;
   return (
     <View style={styles.banner}>
-      <TamilText variant="caption" color="#1A1A1A">
+      <TamilText variant="caption" color={Colors.textPrimary}>
         📡 Offline — data உள்ளூரில் சேமிக்கப்படுகிறது, இணைப்பு வந்தவுடன் sync ஆகும்
       </TamilText>
     </View>
