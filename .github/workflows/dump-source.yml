@@ -98,5 +98,11 @@ jobs:
               grep -rn "auth_workshop_id" apps/backend/supabase/migrations | head -20
               show apps/backend/src/db/repository-factory.ts apps/backend/src/lib/errors.ts apps/backend/src/modules/invoice/invoice.routes.ts
               ;;
+                      ask-d)
+              show scripts/make-test-env.sh scripts/rls-check.sh scripts/rls-seed.sh .github/workflows/db-verify.yml .github/workflows/invoice-fn-check.yml \
+                   apps/backend/src/modules/invoice/invoice.controller.ts apps/backend/src/modules/invoice/invoice.validation.ts \
+                   apps/backend/src/db/repositories/invoice.repository.ts apps/backend/tests/fakes/fake-supabase-client.ts
+              echo "--- where the message comes from ---"; grep -rn "lacks" scripts | head
+              ;;
             *) echo "unknown group: $GROUP"; exit 1 ;;
           esac
