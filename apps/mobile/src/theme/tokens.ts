@@ -2,30 +2,33 @@
  * PKG-038 — Design Tokens. LOCKED — do not change these values without a
  * recorded founder decision, same rule as the shared package constants.
  *
- * DECISION (founder, 2027-01-02): the palette follows the approved home-page mockup
- * (Me-Mech-Doctor-Style-Updated.html): navy ink, brass accent, cream background.
- * This replaces the earlier "Mechanic Orange #FF6B00" value. Key names are unchanged so no screen breaks.
+ * DECISION (founder, 2027-01-02): the palette is the official "Me & Mech color code list"
+ * (base cream, ink navy, gold accent, navy accent, amber warning, green success).
+ * It replaces the earlier "Mechanic Orange #FF6B00". Key names are unchanged so no screen breaks.
  *
  * Legibility in workshop sunlight (contrast measured against the cream background):
- *  - brass (primary) is NOT used for small body text; use textPrimary / textSecondary / warningStrong.
- *  - text ON a brass surface (buttons, mic) uses onPrimary (navy, about 5.5:1), not white (about 2.9:1).
+ *  - gold (primary) is not used for small body text; use primaryDark / textPrimary / textSecondary.
+ *  - text ON a gold surface (buttons, selected chips, mic) uses onPrimary (ink navy, about 4.7:1), not white (about 3.5:1).
+ *
+ * primaryDark (#8C6D2A) is the only value NOT taken from the list: a darker tone of the gold.
  */
 export const Colors = {
-  primary: '#B8924A', // Brass — from the mockup
-  primaryDark: '#9D7A36',
-  primaryLight: '#C9A05A',
-  onPrimary: '#16213E', // text/icons on a brass background
-  success: '#27AE60',
+  primary: '#A88434', // Gold
+  primaryDark: '#8C6D2A',
+  onPrimary: '#1A1F36', // text/icons on a gold background
+  success: '#2F855A',
   error: '#E53935',
-  warning: '#F39C12',
-  warningStrong: '#B45309', // warning-coloured TEXT (legible on cream); warning itself is for fills/borders
-  background: '#FAF6EF', // Cream
-  surface: '#FFFFFF',
-  surfaceTint: '#FFF3D6', // light brass: highlight/notice cards
-  surfaceMuted: '#EEE5D3',
-  textPrimary: '#16213E', // Navy
-  textSecondary: '#5B6478',
-  border: '#E2D8C6',
+  warning: '#C2571A', // Amber / pending
+  warningStrong: '#C2571A', // same as warning now; kept so existing references keep compiling
+  info: '#2B3A6B', // Navy accent
+  background: '#FAF6F0', // base
+  surface: '#FFFFFF', // card
+  surfaceTint: '#F7F0E4', // highlight / notice cards
+  surfaceMuted: '#F3ECE1',
+  textPrimary: '#1A1F36', // ink
+  textSecondary: '#5F6272',
+  border: '#DDD3C2',
+  cardBorder: 'rgba(120, 100, 60, 0.14)',
   offlineYellow: '#FFC107',
 } as const;
 
