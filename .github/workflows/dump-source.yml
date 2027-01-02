@@ -93,5 +93,10 @@ jobs:
               echo "--- hard-coded colors outside tokens ---"
               grep -rnE "#[0-9A-Fa-f]{3,8}\b|rgba?\(" apps/mobile/src apps/mobile/App.tsx | grep -v "theme/tokens.ts" || true
               ;;
+              ask-039)
+              for f in $(git ls-files 'apps/backend/supabase/migrations/*' | grep -E '/(010)_'); do show "$f"; done
+              grep -rn "auth_workshop_id" apps/backend/supabase/migrations | head -20
+              show apps/backend/src/db/repository-factory.ts apps/backend/src/lib/errors.ts apps/backend/src/modules/invoice/invoice.routes.ts
+              ;;
             *) echo "unknown group: $GROUP"; exit 1 ;;
           esac
